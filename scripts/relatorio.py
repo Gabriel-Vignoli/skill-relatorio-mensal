@@ -18,7 +18,7 @@ from pptx.dml.color import RGBColor
 from pptx.util import Emu, Pt
 
 import oakrel
-from oakrel import BLUE, GRAY, INK, MANUAL, Deck, brl, comparison_rows, num, pct, placement_label
+from oakrel import BLUE, GRAY, INK, MANUAL, Deck, bar_chart, brl, comparison_rows, num, pct, placement_label
 
 HERE = Path(__file__).resolve().parent
 # na pasta do projeto (perfis.json e template/ ao lado) usa os arquivos locais; na skill pública, o
@@ -359,19 +359,12 @@ def build_ecommerce(D, ctx):
     # criativos
     creatives_slide(D, ctx, p.get("resultado", "actions_omni_purchase"), "compras")
     # produtos e demográfico (a API ainda não traz: manual)
-    sym = oakrel.CUR["sym"]
     nao_mensal = (f"a {loja} não está conectada no dash" if not store else
-                  f"o dash guarda os produtos e os estados da {loja} só nas janelas de 7, 30 e 90 dias, não por mês fechado")
-    s = S(8); st(s, 243, f"— itens · {sym} — no mês")
-    for i in range(10):
-        base = 249 + i * 5; nm = st(s, base + 1, "—"); ref = D.shp(s, base); nm.top, nm.height = ref.top, ref.height
-        st(s, base + 2, "—"); st(s, base + 3, f"{sym} —")
-    D.tag(s); ctx.manual("Produtos mais vendidos", f"os 10 do mês ({loja})", nao_mensal)
-    s = S(9); st(s, 309, f"{ctx.mes.capitalize()} de {ctx.ano}")
-    for i in range(10):
-        base = 312 + i * 4; st(s, base, "—"); D.shp(s, base + 1).width = Emu(57150); st(s, base + 2, "—")
-    D.delete(s, 353); st(s, 354, f"Colar o print do gráfico de receita por estado, {ctx.mes} de {ctx.ano}.")
-    D.tag(s); ctx.manual("Demográfico", f"vendas por estado ({loja})", nao_mensal)
+                  "a API do dash ainda não manda os produtos e as regiões do mês" if "products" not in store else
+                  f"a {loja} não guarda os pedidos no dash, só os totais por dia" if store.get("products") is None else
+                  f"não houve pedidos na {loja} em {ctx.mes}")
+    products_slide(D, ctx, S(8), (store or {}).get("products"), (store or {}).get("totals", {}).get("month", {}), loja, nao_mensal)
+    regions_slide(D, ctx, S(9), (store or {}).get("regions"), (store or {}).get("totals", {}).get("month", {}), loja, nao_mensal)
 
     order = [S(1), S(2), S(3), S(4), S(5), S(6), S(7), S(8), S(9)]
     n = 2
@@ -388,6 +381,60 @@ def build_ecommerce(D, ctx):
     alignment(D, ctx, f"0{n}")
     order += [S(22), S(23)]
     D.order(order)
+
+
+def blank_rows(D, s, rows, n_shapes, first, step):
+    """Esvazia as linhas de tabela que sobraram (menos de 10 itens)."""
+    for i in range(rows, 10):
+        for k in range(n_shapes): D.set_text(s, first + i * step + k, "")
+
+
+def products_slide(D, ctx, s, products, tot, loja, motivo):
+    st, sym = D.set_text, oakrel.CUR["sym"]
+    if not products:
+        st(s, 243, f"— itens · {sym} — no mês")
+        for i in range(10):
+            base = 249 + i * 5; nm = st(s, base + 1, "—"); ref = D.shp(s, base); nm.top, nm.height = ref.top, ref.height
+            st(s, base + 2, "—"); st(s, base + 3, f"{sym} —")
+        D.tag(s); ctx.manual("Produtos mais vendidos", f"os 10 do mês ({loja})", motivo)
+        return
+    st(s, 243, f"{num(tot.get('items') or 0)} itens · {brl(tot.get('revenue') or 0)} no mês"); D.widen_right(s, 243, 3400000)
+    D.replace_exact(s, "RECEITA", "RECEITA BRUTA")
+    for i, p in enumerate(products[:10]):
+        base = 249 + i * 5; nm = st(s, base + 1, p["name"]); ref = D.shp(s, base); nm.top, nm.height = ref.top, ref.height
+        st(s, base + 2, num(p["quantity"])); st(s, base + 3, brl(p["revenue"]))
+    blank_rows(D, s, len(products[:10]), 4, 249, 5)
+
+
+def regions_slide(D, ctx, s, regions, tot, loja, motivo):
+    st = D.set_text
+    st(s, 309, f"{ctx.mes.capitalize()} de {ctx.ano}")
+    regiao = "estado" if oakrel.CUR["code"] == "BRL" else "região"
+    D.replace_exact(s, "Distribuição por estado", f"Distribuição por {regiao}")
+    D.replace_exact(s, "Receita por estado", f"Receita por {regiao}")
+    if not regions:
+        for i in range(10):
+            base = 312 + i * 4; st(s, base, "—"); D.shp(s, base + 1).width = Emu(57150); st(s, base + 2, "—")
+        D.delete(s, 353); st(s, 354, f"Colar o print do gráfico de receita por {regiao}, {ctx.mes} de {ctx.ano}.")
+        D.tag(s); ctx.manual("Demográfico", f"vendas por {regiao} ({loja})", motivo)
+        return
+    total = tot.get("orders") or sum(r["orders"] for r in regions) or 1
+    top = max(r["orders"] for r in regions) or 1
+    for i, r in enumerate(regions[:10]):
+        base = 312 + i * 4; st(s, base, r["name"])
+        D.shp(s, base + 1).width = Emu(max(57150, int(1905000 * r["orders"] / top)))
+        st(s, base + 2, f"{num(r['orders'])} {pct(r['orders'] / total * 100)}"); D.widen_right(s, base + 2, 1000000)
+    for i in range(len(regions[:10]), 10):
+        base = 312 + i * 4; st(s, base, ""); st(s, base + 2, ""); D.shp(s, base + 1).width = Emu(0)
+    rs = sorted(regions[:10], key=lambda r: -r["revenue"])
+    D.put_image(s, 353, bar_chart(str(ctx.work / "regioes.png"), [r["name"] for r in rs], [r["revenue"] for r in rs], brl))
+    st(s, 354, f"Receita líquida por {regiao} em {ctx.mes} de {ctx.ano}, dos pedidos da {loja}.")
+
+
+def page_label(url):
+    import urllib.parse as up
+    path = up.unquote(up.urlparse(url).path or "/")
+    return "Página inicial" if path in ("", "/") else path
 
 
 def email_label(d):
@@ -485,8 +532,36 @@ def seo_manual(D, ctx, pages, kw):
     ctx.manual("SEO", "conversão e engajamento orgânicos de 6 meses (GA4)",
                "o dash guarda do GA4 só as sessões por canal; receita, transações, usuários, tempo, páginas por sessão e rejeição do orgânico não são sincronizados"
                + (f" (e o GA4 só tem dados desde {ctx.first('ga4')})" if ctx.first("ga4") else ""))
-    # páginas e palavras-chave: tabelas vazias até a API trazer o Search Console por mês
+    gsc = ctx.d.get("gsc") or {}
+    sem_gsc = ("o Search Console não está conectado no dash" if not gsc else
+               f"o dash ainda não tem as páginas e as buscas de {ctx.mes} (a sync do Search Console grava cada mês fechado; "
+               "pedir para carregar o mês)")
+    if gsc.get("pages"):
+        s = pages; rows = gsc["pages"][:10]
+        st(s, 240, "● SEO"); st(s, 242, "Páginas mais acessadas"); st(s, 243, f"Orgânico · {ctx.mes} de {ctx.ano}")
+        D.widen_right(s, 243, 3400000); st(s, 245, "PÁGINA"); st(s, 246, "CLIQUES"); st(s, 247, "IMPRESSÕES")
+        for i, r in enumerate(rows):
+            base = 249 + i * 5; nm = st(s, base + 1, page_label(r["key"])); ref = D.shp(s, base); nm.top, nm.height = ref.top, ref.height
+            st(s, base + 2, num(r["clicks"])); st(s, base + 3, num(r["impressions"]))
+        blank_rows(D, s, len(rows), 4, 249, 5)
+    if gsc.get("queries"):
+        s = kw; rows = gsc["queries"][:10]
+        st(s, 306, "● PALAVRAS-CHAVE"); st(s, 308, "Palavras-chave"); st(s, 309, f"{ctx.mes.capitalize()} de {ctx.ano}")
+        st(s, 310, "Buscas que mais trouxeram cliques")
+        top = max(r["clicks"] for r in rows) or 1
+        for i, r in enumerate(rows):
+            base = 312 + i * 4; st(s, base, r["key"])
+            D.shp(s, base + 1).width = Emu(max(57150, int(1905000 * r["clicks"] / top)))
+            st(s, base + 2, num(r["clicks"]))
+        for i in range(len(rows), 10):
+            base = 312 + i * 4; st(s, base, ""); st(s, base + 2, ""); D.shp(s, base + 1).width = Emu(0)
+        st(s, 351, "Posição média no Google")
+        D.put_image(s, 353, bar_chart(str(ctx.work / "posicoes.png"), [r["key"] for r in rows],
+                                      [r["position"] or 0 for r in rows], lambda v: num(v, 1) + "º"))
+        st(s, 354, "Posição média de cada busca no mês (1º = primeiro resultado; quanto menor, melhor).")
+    # páginas e palavras-chave sem dado do mês: tabelas vazias para preencher
     for s, kind in ((pages, "páginas"), (kw, "palavras-chave")):
+        if (kind == "páginas" and gsc.get("pages")) or (kind == "palavras-chave" and gsc.get("queries")): continue
         if kind == "páginas":
             st(s, 240, "● SEO"); st(s, 242, "Páginas mais acessadas"); st(s, 243, f"Orgânico · {ctx.mes} de {ctx.ano}")
             D.widen_right(s, 243, 3400000); st(s, 245, "PÁGINA"); st(s, 246, "CLIQUES"); st(s, 247, "IMPRESSÕES")
@@ -499,8 +574,7 @@ def seo_manual(D, ctx, pages, kw):
             for i in range(10):
                 base = 312 + i * 4; st(s, base, "—"); D.shp(s, base + 1).width = Emu(57150); st(s, base + 2, "—")
             D.delete(s, 353); st(s, 351, "Posição das buscas"); st(s, 354, "Colar o print do Search Console.")
-        D.tag(s); ctx.manual("SEO", kind + " do mês (Search Console)",
-                             "o dash guarda as páginas e as buscas do Search Console só nas janelas de 7, 30 e 90 dias, não por mês fechado")
+        D.tag(s); ctx.manual("SEO", kind + " do mês (Search Console)", sem_gsc)
     for n, pics in ((17, (590, 594)), (18, (609, 613))):
         s = D.S(n)
         D.replace_exact(s, "NOVEMBRO", ctx.mes_ant.upper()); D.replace_exact(s, "DEZEMBRO", ctx.mes.upper())

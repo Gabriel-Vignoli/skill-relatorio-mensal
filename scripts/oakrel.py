@@ -23,6 +23,34 @@ def brl(v): return CUR["sym"] + " " + num(v, 2)
 def pct(v, d=2): return num(v, d) + "%"
 
 
+def _font(size):
+    from PIL import ImageFont
+    for f in ("C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf",
+              "/Library/Fonts/Arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
+        try: return ImageFont.truetype(f, size)
+        except OSError: pass
+    return ImageFont.load_default(size=size)
+
+
+def bar_chart(path, labels, values, fmt, w=1640, h=1005):
+    """Barras horizontais (rótulo, barra azul, valor) num PNG branco, para os slides que eram print."""
+    from PIL import Image, ImageDraw
+    img = Image.new("RGB", (w, h), "white"); d = ImageDraw.Draw(img)
+    font, n = _font(30), max(len(labels), 1)
+    rowh, labw, valw = (h - 20) / n, int(w * 0.36), int(w * 0.17)
+    maxv = max(values) if values and max(values) > 0 else 1
+    for i, (lb, v) in enumerate(zip(labels, values)):
+        cy = 10 + i * rowh + rowh / 2
+        t = str(lb)
+        while d.textlength(t, font=font) > labw - 24 and len(t) > 4: t = t[:-2].rstrip() + "…"
+        d.text((8, cy), t, fill="#0B0F1A", font=font, anchor="lm")
+        bw = max(6, (w - labw - valw - 24) * v / maxv)
+        d.rounded_rectangle([labw, cy - rowh * 0.2, labw + bw, cy + rowh * 0.2], radius=8, fill="#1B6FEA")
+        d.text((labw + bw + 14, cy), fmt(v), fill="#0B0F1A", font=font, anchor="lm")
+    img.save(path)
+    return path
+
+
 class Deck:
     def __init__(self, prs):
         self.prs = prs
