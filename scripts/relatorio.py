@@ -180,7 +180,8 @@ def fill_comparison(D, s, ctx, eyebrow, title, rows):
         if b is None: faltam.append(name.lower())
     if faltam:
         D.tag(s, "PREENCHER MANUALMENTE: " + ", ".join(faltam).upper())
-        ctx.manual(title, ", ".join(faltam), "o dash não tem esse dado para o mês (fonte não conectada ou sem dados no período)")
+        ctx.manual(title, ", ".join(faltam), getattr(ctx, "faltam_motivo", None)
+                   or "o dash não tem esse dado para o mês (fonte não conectada ou sem dados no período)")
 
 
 def opener(D, s, ids, number, title, sub, chips):
@@ -299,6 +300,14 @@ def build_ecommerce(D, ctx):
                     preco=(stv["revenue"] / stv["items"]) if store and stv.get("items") else None,
                     email_sessions=c.get("Email") if c else None)
     a, b = side("prev"), side("month")
+    gap = ga4_gap(ctx)
+    if gap:  # GA4 sem visitas em parte do mês: tudo que depende de sessão fica em branco
+        for k in ("sessions", "midia", "organico", "cps", "conv", "ga_revenue", "email_sessions"): b[k] = None
+        ctx.ga4_gap = gap
+        ctx.faltam_motivo = f"o GA4 quase não registrou visitas em {len(gap)} dias de {ctx.mes} ({dias_txt(gap)})"
+        ctx.aviso(f"o GA4 quase não registrou visitas em {len(gap)} dias de {ctx.mes} ({dias_txt(gap)}). Não é falha do dash: "
+                  "o GA4 deixou de receber dados nesses dias (tag do Google fora do ar ou removida). Sessões, conversão, mídia, "
+                  "orgânico, custo por sessão e faturamento captado ficaram em branco; receita e pedidos vêm da loja e estão certos.")
     if not d["available"]["ga4"]: ctx.manual("Métricas gerais", "receita, pedidos e sessões", "o GA4 não está conectado no dash")
 
     sections = [("Métricas gerais", "Comparativos · Melhores criativos · Produtos · Demográfico")]
@@ -321,7 +330,10 @@ def build_ecommerce(D, ctx):
             105: fmt(b["midia"], num), 108: fmt(b["organico"], num), 111: brl(b["invest"]), 114: fmt(b["cps"], brl)}
     for sid, v in vals.items():
         st(s, sid, v); D.fit_to(s, sid, sid - 2); D.fit_to(s, sid - 1, sid - 2)
-    if b["itens"] is None:
+    if gap:
+        D.tag(s, f"PREENCHER MANUALMENTE: SESSÕES, CONVERSÃO, MÍDIA, ORGÂNICO E CPS (GA4 SEM DADOS {dias_txt(gap).upper()})")
+        ctx.manual("Métricas gerais", "sessões, taxa de conversão, mídia, orgânico e custo por sessão", ctx.faltam_motivo)
+    elif b["itens"] is None:
         D.tag(s, f"PREENCHER MANUALMENTE: ITENS/PEDIDO E PREÇO MÉDIO ({loja.upper()})")
         ctx.manual("Métricas gerais", f"itens/pedido e preço médio ({loja})", f"a {loja} não está conectada no dash")
     # comparativo
@@ -693,6 +705,33 @@ def replace_everywhere(prs, old, new):
                     if old in r.text: r.text = r.text.replace(old, new)
 
 
+def ga4_gap(ctx):
+    """Dias do mês em que o GA4 quase não registrou visitas (< 5% de um dia normal). None se forem menos de 3."""
+    import datetime as dt
+    g = ctx.d.get("ga4") or {}
+    if "days" not in g: return None
+    by = {x["date"]: x["sessions"] or 0 for x in g["days"]}
+    f, t = (dt.date.fromisoformat(ctx.d["period"][k]) for k in ("from", "to"))
+    todos = [(f + dt.timedelta(i)).isoformat() for i in range((t - f).days + 1)]
+    vals = sorted(v for v in by.values() if v > 0)
+    if not vals: return todos
+    normal = vals[len(vals) * 3 // 4]  # percentil 75: robusto quando metade do mês está zerada
+    mortos = [d for d in todos if by.get(d, 0) < normal * 0.05]
+    return mortos if len(mortos) >= 3 else None
+
+
+def dias_txt(dias):
+    """['2026-11-18', ..., '2026-11-30'] -> 'de 18/11 a 30/11' (intervalos seguidos)."""
+    import datetime as dt
+    ds = sorted(dt.date.fromisoformat(x) for x in dias)
+    blocos, ini, ant = [], ds[0], ds[0]
+    for x in ds[1:] + [None]:
+        if x is not None and (x - ant).days == 1: ant = x; continue
+        blocos.append(ini.strftime("%d/%m") if ini == ant else f"{ini.strftime('%d/%m')} a {ant.strftime('%d/%m')}")
+        if x is not None: ini = ant = x
+    return ("de " if "a" in blocos[0] else "em ") + ", ".join(blocos)
+
+
 SOURCE_LABELS = {"meta": "Meta Ads", "google": "Google Ads", "ga4": "GA4", "gsc": "Search Console",
                  "shopify": "Shopify", "nuvemshop": "Nuvemshop", "tray": "Tray"}
 
@@ -707,9 +746,11 @@ def coverage_check(ctx):
     for m in used:
         c, label = cov.get(m), SOURCE_LABELS.get(m, m)
         if not c: continue
-        if d["period"]["complete"] and c["month"] < c["monthDays"]:
-            avisos.append(f"{label} tem só {c['month']} dos {c['monthDays']} dias de {ctx.mes} no dash (falha na sincronização): "
-                          f"os números de {label} deste mês ficam abaixo do real. Conferir na plataforma e corrigir à mão.")
+        if m == "ga4" and getattr(ctx, "ga4_gap", None): pass  # já avisado com os dias
+        elif d["period"]["complete"] and c["month"] < c["monthDays"]:
+            avisos.append(f"{label} tem dados de só {c['month']} dos {c['monthDays']} dias de {ctx.mes} no dash (a plataforma não "
+                          f"registrou nada nesses dias ou a sincronização falhou): os números de {label} deste mês ficam abaixo do real. "
+                          "Conferir na plataforma.")
         if c["prev"] < c["prevDays"]:
             desde = ctx.first(m)
             avisos.append(f"{label} tem só {c['prev']} dos {c['prevDays']} dias de {ctx.mes_ant} no dash"
