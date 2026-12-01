@@ -1,0 +1,30 @@
+# Skill `relatorio-mensal` (Claude Code)
+
+Skill do Claude Code da OAK Agência que gera o relatório mensal de um cliente a partir do dash da OAK
+e sobe no Google Drive como Google Slides.
+
+Este repositório tem só o código. Os dados, o perfil de cada cliente e o template ficam no dash, atrás
+de uma chave pessoal: sem a chave, a skill não faz nada.
+
+## Instalar
+
+O jeito fácil: no dash da OAK, página **Skills**, siga os 3 passos (gerar a chave, copiar a instrução
+para o Claude, pedir o relatório).
+
+À mão:
+
+```bash
+git clone https://github.com/Gabriel-Vignoli/skill-relatorio-mensal ~/.claude/skills/relatorio-mensal
+python -m pip install -r ~/.claude/skills/relatorio-mensal/requirements.txt
+```
+
+A chave vai em `~/.oak/report-key.txt` (o comando pronto aparece na página Skills quando a chave é
+gerada). Reinicie o Claude Code e peça, por exemplo: `/relatorio-mensal <cliente> novembro`.
+
+Precisa de: Claude Code (app para computador ou terminal), Python 3 e o conector do Google Drive.
+
+## Atualizar
+
+```bash
+git -C ~/.claude/skills/relatorio-mensal pull
+```
