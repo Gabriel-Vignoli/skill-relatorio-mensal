@@ -17,6 +17,7 @@ from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.util import Emu, Pt
 
+import oakrel
 from oakrel import BLUE, GRAY, INK, MANUAL, Deck, brl, comparison_rows, num, pct, placement_label
 
 HERE = Path(__file__).resolve().parent
@@ -137,8 +138,15 @@ class Ctx:
         self.ano_ant_curto = per["prevMonth"][2:4]
         self.pend = []  # o que fica para preencher à mão
 
-    def manual(self, onde, o_que):
-        self.pend.append(f"{onde}: {o_que}")
+    def manual(self, onde, o_que, motivo=""):
+        self.pend.append(f"{onde}: {o_que}" + (f". Por quê: {motivo}" if motivo else ""))
+
+    def aviso(self, texto):
+        self.pend.insert(0, "Atenção: " + texto)
+
+    def first(self, mod):
+        f = (self.d.get("coverage") or {}).get(mod, {}).get("first")
+        return "/".join(reversed(f.split("-"))) if f else None
 
 
 def var_txt(a, b, f, up):
@@ -152,7 +160,7 @@ def var_txt(a, b, f, up):
 
 
 def fmt(v, f):
-    if v is None: return "R$ —" if f is brl else "—"
+    if v is None: return oakrel.CUR["sym"] + " —" if f is brl else "—"
     return f(v)
 
 
@@ -172,7 +180,7 @@ def fill_comparison(D, s, ctx, eyebrow, title, rows):
         if b is None: faltam.append(name.lower())
     if faltam:
         D.tag(s, "PREENCHER MANUALMENTE: " + ", ".join(faltam).upper())
-        ctx.manual(title, ", ".join(faltam))
+        ctx.manual(title, ", ".join(faltam), "o dash não tem esse dado para o mês (fonte não conectada ou sem dados no período)")
 
 
 def opener(D, s, ids, number, title, sub, chips):
@@ -221,7 +229,7 @@ def alignment(D, ctx, number):
     ref = D.shp(s, 806).text_frame.paragraphs[0].runs[0]._r.find(qn("a:rPr"))
     for r in D.shp(s, 815).text_frame.paragraphs[0].runs:
         r._r.replace(r._r.find(qn("a:rPr")), copy.deepcopy(ref))
-    ctx.manual("Alinhamento", "revisar os próximos passos com o time")
+    ctx.manual("Alinhamento", "revisar os próximos passos com o time", "é texto do time, não existe fonte de dados (vem um rascunho)")
 
 
 def clean_ad_name(name):
@@ -252,7 +260,7 @@ def creatives_slide(D, ctx, result_key, unit):
         ad = top[i]
         img = creative_image(ad, ctx.work, i)
         if img: D.put_image(s, pic, str(img))
-        else: ctx.manual("Melhores criativos", f"imagem do anúncio {ad['name']}")
+        else: ctx.manual("Melhores criativos", f"imagem do anúncio {ad['name']}", "a Meta não devolveu a imagem do criativo (anúncio apagado ou link expirado)")
         n = int(ad["metrics"].get(result_key) or 0)
         D.set_text(s, t1, f"{n} {unit if n != 1 else unit.rstrip('s')}")
         rk = ad.get("_reskey", result_key) if result_key == "_res" else result_key
@@ -260,7 +268,7 @@ def creatives_slide(D, ctx, result_key, unit):
                  "impressions": p["metrics"].get("impressions") or 0} for p in ad.get("placements", [])]
         label = placement_label(rows, "res") if rows else ""
         D.set_text(s, t2, label or clean_ad_name(ad["name"]))
-    if not top: D.tag(s); ctx.manual("Melhores criativos", "sem anúncios da Meta no dash")
+    if not top: D.tag(s); ctx.manual("Melhores criativos", "os 3 melhores anúncios", "não há anúncios da Meta no dash neste mês (Meta não conectada ou sem veiculação)")
 
 
 # ---------------------------------------------------------------- modelo e-commerce (Braga)
@@ -278,8 +286,11 @@ def build_ecommerce(D, ctx):
         g, m, go, c, stv = ga[k], meta_d[k], goo[k], ch[k], (store or {}).get("totals", {}).get(k, {})
         invest = (m.get("spend") or 0) + (go.get("spend") or 0)
         sess, buy, rev = g.get("sessions"), g.get("purchases"), g.get("revenue")
+        ga_rev = rev
+        if store and stv.get("orders"):  # a loja é a fonte certa de pedidos e receita; o GA4 só capta
+            buy, rev = stv.get("orders"), stv.get("revenue")
         midia = sum(v for n, v in c.items() if n in PAID) if c else None
-        return dict(invest=invest, sessions=sess, purchases=buy, revenue=rev, midia=midia,
+        return dict(invest=invest, sessions=sess, purchases=buy, revenue=rev, ga_revenue=ga_rev, midia=midia,
                     organico=(sess - midia) if sess is not None and midia is not None else None,
                     ticket=(rev / buy) if rev and buy else None, conv=(buy / sess * 100) if buy and sess else None,
                     cps=(invest / sess) if sess else None,
@@ -288,11 +299,11 @@ def build_ecommerce(D, ctx):
                     preco=(stv["revenue"] / stv["items"]) if store and stv.get("items") else None,
                     email_sessions=c.get("Email") if c else None)
     a, b = side("prev"), side("month")
-    if not d["available"]["ga4"]: ctx.manual("Métricas gerais", "receita, pedidos e sessões (GA4 não conectado)")
+    if not d["available"]["ga4"]: ctx.manual("Métricas gerais", "receita, pedidos e sessões", "o GA4 não está conectado no dash")
 
     sections = [("Métricas gerais", "Comparativos · Melhores criativos · Produtos · Demográfico")]
     has_email = bool(d.get("edrone"))
-    if has_email: sections.append(("CRM", "E-mail (edrone)"))
+    if has_email: sections.append(("CRM", f"E-mail ({email_label(d)})"))
     sections.append(("SEO", "Resultados · Páginas · Público · Palavras-chave"))
     sections.append(("Alinhamento", "Próximos passos"))
     cover_index_close(D, ctx, f"Os resultados do mês em mídia paga, CRM e SEO, comparados com {ctx.mes_ant} de "
@@ -312,13 +323,13 @@ def build_ecommerce(D, ctx):
         st(s, sid, v); D.fit_to(s, sid, sid - 2); D.fit_to(s, sid - 1, sid - 2)
     if b["itens"] is None:
         D.tag(s, f"PREENCHER MANUALMENTE: ITENS/PEDIDO E PREÇO MÉDIO ({loja.upper()})")
-        ctx.manual("Métricas gerais", f"itens/pedido e preço médio ({loja})")
+        ctx.manual("Métricas gerais", f"itens/pedido e preço médio ({loja})", f"a {loja} não está conectada no dash")
     # comparativo
     fill_comparison(D, S(5), ctx, "● COMPARATIVOS", f"{ctx.mes_ant.capitalize()} × {ctx.mes}", [
         ("Sessões", a["sessions"], b["sessions"], num, True),
         ("Custo por sessão", a["cps"], b["cps"], brl, False),
         ("Vendas", a["purchases"], b["purchases"], num, True),
-        ("Faturamento captado (GA4)", a["revenue"], b["revenue"], brl, True),
+        ("Faturamento captado (GA4)", a["ga_revenue"], b["ga_revenue"], brl, True),
         ("Faturamento faturado", a["faturado"], b["faturado"], brl, True),
         ("Ticket médio", a["ticket"], b["ticket"], brl, True),
         ("Taxa de conversão", a["conv"], b["conv"], pct, True),
@@ -329,25 +340,31 @@ def build_ecommerce(D, ctx):
     st(s, 182, f"{ctx.mes.capitalize()} contra {ctx.mes}"); st(s, 183, "—%")
     st(s, 184, f"de crescimento no faturamento em relação a {ctx.mes} de {ctx.ano - 1}.")
     st(s, 187, f"{ctx.mes[:3].upper()} {ctx.ano - 1}"); st(s, 188, f"{ctx.mes[:3].upper()} {ctx.ano}")
-    D.blank_values(s, keep=(183,)); D.tag(s); ctx.manual(f"{ctx.mes.capitalize()} contra {ctx.mes}", "ano anterior")
+    D.blank_values(s, keep=(183,)); D.tag(s)
+    firsts = [f"{n} desde {ctx.first(m)}" for m, n in (((store or {}).get("kind"), loja), ("ga4", "GA4")) if m and ctx.first(m)]
+    ctx.manual(f"{ctx.mes.capitalize()} de {ctx.ano - 1} contra {ctx.mes} de {ctx.ano}", "faturamento, aprovação, conversão e vendas do ano anterior",
+               "o dash só guarda " + (", ".join(firsts) if firsts else "os meses recentes") + f", então não tem {ctx.mes} de {ctx.ano - 1}; precisa de uma carga histórica")
     # criativos
     creatives_slide(D, ctx, p.get("resultado", "actions_omni_purchase"), "compras")
     # produtos e demográfico (a API ainda não traz: manual)
-    s = S(8); st(s, 243, "— itens · R$ — no mês")
+    sym = oakrel.CUR["sym"]
+    nao_mensal = (f"a {loja} não está conectada no dash" if not store else
+                  f"o dash guarda os produtos e os estados da {loja} só nas janelas de 7, 30 e 90 dias, não por mês fechado")
+    s = S(8); st(s, 243, f"— itens · {sym} — no mês")
     for i in range(10):
         base = 249 + i * 5; nm = st(s, base + 1, "—"); ref = D.shp(s, base); nm.top, nm.height = ref.top, ref.height
-        st(s, base + 2, "—"); st(s, base + 3, "R$ —")
-    D.tag(s); ctx.manual("Produtos mais vendidos", loja)
+        st(s, base + 2, "—"); st(s, base + 3, f"{sym} —")
+    D.tag(s); ctx.manual("Produtos mais vendidos", f"os 10 do mês ({loja})", nao_mensal)
     s = S(9); st(s, 309, f"{ctx.mes.capitalize()} de {ctx.ano}")
     for i in range(10):
         base = 312 + i * 4; st(s, base, "—"); D.shp(s, base + 1).width = Emu(57150); st(s, base + 2, "—")
     D.delete(s, 353); st(s, 354, f"Colar o print do gráfico de receita por estado, {ctx.mes} de {ctx.ano}.")
-    D.tag(s); ctx.manual("Demográfico", f"vendas por estado ({loja})")
+    D.tag(s); ctx.manual("Demográfico", f"vendas por estado ({loja})", nao_mensal)
 
     order = [S(1), S(2), S(3), S(4), S(5), S(6), S(7), S(8), S(9)]
     n = 2
     if has_email:
-        opener(D, S(10), OPENERS[10], f"0{n}", "CRM", "Resultados de e-mail marketing no mês.", ["E-MAIL · EDRONE"])
+        opener(D, S(10), OPENERS[10], f"0{n}", "CRM", "Resultados de e-mail marketing no mês.", [f"E-MAIL · {email_label(d).upper()}"])
         email_slide(D, ctx, b["email_sessions"])
         order += [S(10), S(11)]; n += 1
     # SEO (o GA4 por canal e o Search Console por mês ainda não vêm na API: manual)
@@ -361,12 +378,37 @@ def build_ecommerce(D, ctx):
     D.order(order)
 
 
+def email_label(d):
+    e = d.get("edrone") or {}
+    return "Klaviyo" if e.get("source") == "klaviyo" or d["available"].get("email") == "klaviyo" else "edrone"
+
+
+def klaviyo_month(e, per):
+    """Campanhas da Klaviyo enviadas no mês (o sync guarda 12 meses de campanhas com a data de envio)."""
+    import datetime as dt
+    out = []
+    for c in e.get("campaigns", []):
+        ts = c.get("ts") or 0
+        if not ts: continue
+        day = dt.datetime.fromtimestamp(ts / 1000 if ts > 1e12 else ts, dt.timezone(dt.timedelta(hours=-3))).date().isoformat()
+        if per["from"] <= day <= per["to"]: out.append(c)
+    deliv = sum(c.get("delivered") or 0 for c in out)
+    kpis = {"sent": sum(c.get("sends") or 0 for c in out), "revenue": sum(c.get("rev") or 0 for c in out),
+            "openRate": (sum(c.get("uOpens") or 0 for c in out) / deliv * 100) if deliv else None,
+            "convRate": (sum(c.get("orders") or 0 for c in out) / deliv * 100) if deliv else None}
+    return out, kpis
+
+
 def email_slide(D, ctx, sessions):
     e, s, st = ctx.d["edrone"], D.S(11), D.set_text
     k, per = e.get("kpis", {}), e.get("period", {})
     camps, flows = e.get("campaigns", []), e.get("flows", [])
     fr = lambda x: "/".join(reversed(x.split("-"))) if x else "—"
-    st(s, 377, "E-mail (edrone)"); st(s, 378, f"{fr(per.get('from'))[:5]} a {fr(per.get('to'))}"); D.widen_right(s, 378, 2000000)
+    label = email_label(ctx.d)
+    if label == "Klaviyo":  # KPIs do mês somando as campanhas enviadas no mês
+        camps, k = klaviyo_month(e, ctx.d["period"])
+        per = {"from": ctx.d["period"]["from"], "to": ctx.d["period"]["to"]}
+    st(s, 377, f"E-mail ({label})"); st(s, 378, f"{fr(per.get('from'))[:5]} a {fr(per.get('to'))}"); D.widen_right(s, 378, 2000000)
     st(s, 381, f"{len(camps)} + {len(flows)}"); st(s, 384, fmt(sessions, num)); st(s, 387, fmt(k.get("sent"), num))
     st(s, 389, "PEDIDOS (CAMPANHAS)"); st(s, 390, num(sum(c.get("orders") or 0 for c in camps)))
     st(s, 393, fmt(k.get("revenue"), brl)); st(s, 395, "TAXA DE ABERTURA"); st(s, 396, fmt(k.get("openRate"), pct))
@@ -386,8 +428,10 @@ def email_slide(D, ctx, sessions):
         chips.append((ids[len(chips)], t)); x += w
     for sid in ids[len(chips):]: D.delete(s, sid)
     if chips: D.chips(s, chips, start=3508375)
-    if (per.get("from") or "") > ctx.d["period"]["from"] or (per.get("to") or "") < ctx.d["period"]["to"]:
-        ctx.manual("E-mail (edrone)", f"a carga da edrone cobre {fr(per.get('from'))} a {fr(per.get('to'))}, não o mês inteiro")
+    if label == "Klaviyo" and flows:
+        ctx.manual("E-mail (Klaviyo)", "conferir as automações", "a Klaviyo manda as automações somadas dos últimos 90 dias, não por mês; os números do slide são só das campanhas do mês")
+    elif (per.get("from") or "") > ctx.d["period"]["from"] or (per.get("to") or "") < ctx.d["period"]["to"]:
+        ctx.manual("E-mail (edrone)", "conferir os números do mês", f"a carga da edrone no dash cobre {fr(per.get('from'))} a {fr(per.get('to'))}, não o mês inteiro")
 
 
 FLOWS = {"abandoned carts": "Carrinho abandonado", "advanced restore customers": "Recuperação de clientes",
@@ -426,7 +470,9 @@ def seo_manual(D, ctx, pages, kw):
         for sh in list(s.shapes):
             if sh.has_text_frame and ":" in sh.text_frame.text and len(sh.text_frame.text) <= 5: st(s, sh.shape_id, "—")
         D.tag(s)
-    ctx.manual("SEO", "conversão e engajamento orgânicos de 6 meses (GA4)")
+    ctx.manual("SEO", "conversão e engajamento orgânicos de 6 meses (GA4)",
+               "o dash guarda do GA4 só as sessões por canal; receita, transações, usuários, tempo, páginas por sessão e rejeição do orgânico não são sincronizados"
+               + (f" (e o GA4 só tem dados desde {ctx.first('ga4')})" if ctx.first("ga4") else ""))
     # páginas e palavras-chave: tabelas vazias até a API trazer o Search Console por mês
     for s, kind in ((pages, "páginas"), (kw, "palavras-chave")):
         if kind == "páginas":
@@ -441,7 +487,8 @@ def seo_manual(D, ctx, pages, kw):
             for i in range(10):
                 base = 312 + i * 4; st(s, base, "—"); D.shp(s, base + 1).width = Emu(57150); st(s, base + 2, "—")
             D.delete(s, 353); st(s, 351, "Posição das buscas"); st(s, 354, "Colar o print do Search Console.")
-        D.tag(s); ctx.manual("SEO", kind + " (Search Console)")
+        D.tag(s); ctx.manual("SEO", kind + " do mês (Search Console)",
+                             "o dash guarda as páginas e as buscas do Search Console só nas janelas de 7, 30 e 90 dias, não por mês fechado")
     for n, pics in ((17, (590, 594)), (18, (609, 613))):
         s = D.S(n)
         D.replace_exact(s, "NOVEMBRO", ctx.mes_ant.upper()); D.replace_exact(s, "DEZEMBRO", ctx.mes.upper())
@@ -449,11 +496,11 @@ def seo_manual(D, ctx, pages, kw):
         for pid, mes in zip(pics, (ctx.mes_ant, ctx.mes)):
             ph = D.shp(s, pid); D.note(s, ph.left, ph.top, ph.width, ph.height, f"Colar o print de {mes}"); D.delete(s, pid)
         D.tag(s)
-    ctx.manual("SEO", "informações geográficas e produtos no orgânico (prints do GA4)")
+    ctx.manual("SEO", "informações geográficas e produtos no orgânico (prints do GA4)", "o dash não sincroniza região nem produtos do tráfego orgânico do GA4")
     s = D.S(19)
     D.replace_exact(s, "NOVEMBRO", ctx.mes_ant.upper()); D.replace_exact(s, "DEZEMBRO", ctx.mes.upper())
     st(s, 625, f"Usuários orgânicos · {ctx.mes_ant} → {ctx.mes}"); D.blank_values(s); D.tag(s)
-    ctx.manual("SEO", "idade e gênero (GA4)")
+    ctx.manual("SEO", "idade e gênero (GA4)", "o dash não sincroniza idade e gênero do GA4 (e o GA4 só mostra esses dados com os sinais do Google ligados)")
 
 
 # ---------------------------------------------------------------- modelo local (Casa Faria)
@@ -594,7 +641,7 @@ def build_local(D, ctx):
         result_tree(D, ctx, meta_total["month"])
         order += [S(13), S(4)]; n = 4
     if "revisao_planejamento" in p["manual"]:
-        ctx.manual("Revisão do planejamento", "slide não automatizado (texto do time)")
+        ctx.manual("Revisão do planejamento", "texto do slide", "é texto do time, não existe fonte de dados")
     alignment(D, ctx, f"0{n}")
     order += [S(22), S(23)]
     D.order(order)
@@ -626,7 +673,49 @@ def result_tree(D, ctx, meta_leads):
         st(s, lab, t); st(s, lab + 1, v); D.fit_to(s, lab, lab - 1); D.fit_to(s, lab + 1, lab - 1)
     if not crm:
         D.tag(s, f"PREENCHER MANUALMENTE: FATURAMENTO, VENDAS, TICKET, LEADS RECEBIDOS E {meio['rotulo']}")
-        ctx.manual("Resultado geral", f"funil de vendas (faturamento, vendas, ticket, leads recebidos, {meio['rotulo'].lower()})")
+        ctx.manual("Resultado geral", f"funil de vendas (faturamento, vendas, ticket, leads recebidos, {meio['rotulo'].lower()})",
+                   "o cliente não tem CRM nem planilha de leads conectados no dash")
+
+
+def replace_everywhere(prs, old, new):
+    """Troca um texto em todos os slides (caixas, grupos e tabelas), mantendo a formatação."""
+    def frames(shapes):
+        for sh in shapes:
+            if sh.shape_type == 6: yield from frames(sh.shapes)  # grupo
+            if sh.has_text_frame: yield sh.text_frame
+            if getattr(sh, "has_table", False) and sh.has_table:
+                for row in sh.table.rows:
+                    for cell in row.cells: yield cell.text_frame
+    for slide in prs.slides:
+        for tf in frames(slide.shapes):
+            for p in tf.paragraphs:
+                for r in p.runs:
+                    if old in r.text: r.text = r.text.replace(old, new)
+
+
+SOURCE_LABELS = {"meta": "Meta Ads", "google": "Google Ads", "ga4": "GA4", "gsc": "Search Console",
+                 "shopify": "Shopify", "nuvemshop": "Nuvemshop", "tray": "Tray"}
+
+
+def coverage_check(ctx):
+    """Avisa quando o dash não tem todos os dias do mês (ou do anterior) de uma fonte usada."""
+    d, cov = ctx.d, ctx.d.get("coverage") or {}
+    used = [k for k, on in (("meta", d["available"].get("meta")), ("google", d["available"].get("google")),
+                            ("ga4", d["available"].get("ga4")), ("gsc", d["available"].get("gsc"))) if on]
+    if d.get("store"): used.append(d["store"]["kind"])
+    avisos = []
+    for m in used:
+        c, label = cov.get(m), SOURCE_LABELS.get(m, m)
+        if not c: continue
+        if d["period"]["complete"] and c["month"] < c["monthDays"]:
+            avisos.append(f"{label} tem só {c['month']} dos {c['monthDays']} dias de {ctx.mes} no dash (falha na sincronização): "
+                          f"os números de {label} deste mês ficam abaixo do real. Conferir na plataforma e corrigir à mão.")
+        if c["prev"] < c["prevDays"]:
+            desde = ctx.first(m)
+            avisos.append(f"{label} tem só {c['prev']} dos {c['prevDays']} dias de {ctx.mes_ant} no dash"
+                          + (f" (começou a guardar em {desde})" if desde else "")
+                          + f": a comparação com {ctx.mes_ant} fica distorcida.")
+    for a in reversed(avisos): ctx.aviso(a)
 
 
 # ---------------------------------------------------------------- principal
@@ -643,12 +732,16 @@ def main():
         return
     data = json.loads(Path(args.json).read_text(encoding="utf-8")) if args.json else fetch(args.cliente, args.mes)
     prof = profile(data["client"]["slug"], data)
+    oakrel.set_currency(data["client"].get("currency"))
     ctx = Ctx(data, prof)
     out_dir = Path(args.saida); out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         ctx.work = Path(tmp)
         D = Deck(Presentation(str(template_path())))
         (build_ecommerce if prof["modelo"] == "ecommerce" else build_local)(D, ctx)
+        if oakrel.CUR["code"] != "BRL":  # textos fixos do template ("R$ —", rótulos)
+            replace_everywhere(D.prs, "R$", oakrel.CUR["sym"])
+        coverage_check(ctx)
         name = f"{data['client']['slug']}-{data['period']['month']}"
         out = out_dir / f"{name}.pptx"
         D.prs.save(str(out))

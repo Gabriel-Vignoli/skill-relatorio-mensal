@@ -14,7 +14,12 @@ MANUAL = "PREENCHER MANUALMENTE OU APAGAR ESTE TÓPICO"
 
 def num(v, d=0):
     return f"{v:,.{d}f}".replace(",", "X").replace(".", ",").replace("X", ".")
-def brl(v): return "R$ " + num(v, 2)
+# moeda do relatório (a da loja do cliente; Pacifiq = EUR). set_currency() no começo do montador.
+CUR = {"code": "BRL", "sym": "R$"}
+SYMBOLS = {"BRL": "R$", "EUR": "€", "USD": "US$", "GBP": "£"}
+def set_currency(code):
+    code = (code or "BRL").upper(); CUR.update(code=code, sym=SYMBOLS.get(code, code))
+def brl(v): return CUR["sym"] + " " + num(v, 2)
 def pct(v, d=2): return num(v, d) + "%"
 
 

@@ -76,9 +76,12 @@ Não apague nem substitua relatórios que já existem no Drive.
 
 Em português, curto:
 1. o link do Google Slides;
-2. a lista de `pendencias` (o que preencher à mão; os slides com a etiqueta azul "PREENCHER MANUALMENTE"
-   são os mesmos), lembrando que dá para apagar o tópico que o cliente não usa;
-3. se o mês não acabou, o aviso.
+2. primeiro os itens de `pendencias` que começam com "Atenção:" (dias faltando no dash, comparação
+   distorcida): diga com clareza quais números do relatório podem estar errados e por quê;
+3. depois a lista do que preencher à mão (os slides com a etiqueta azul "PREENCHER MANUALMENTE"),
+   **sempre com o motivo** que vem depois de "Por quê:" (ex.: o dash não guarda esse dado por mês, a
+   fonte não está conectada, a API não manda), lembrando que dá para apagar o tópico que o cliente não usa;
+4. se o mês não acabou, o aviso.
 
 ## O que a skill faz e o que não faz
 
@@ -90,5 +93,7 @@ Em português, curto:
   buscas do Search Console por mês, SEO do GA4, ano anterior, visitas ao perfil e novos seguidores
   vindos do anúncio) e o que o cliente faz fora do dash.
 - Textos do time (próximos passos, revisão do planejamento) vêm com um rascunho: o time revisa.
+- Moeda: a do cliente (vem do dash; loja no exterior sai em euro).
+- E-mail: edrone (carga manual) ou Klaviyo (sync); na Klaviyo os números são das campanhas enviadas no mês.
 - Nunca mostra dado pessoal de lead: a API manda o CRM só em contagens.
 - Atualizar a skill: `git pull` nesta pasta.
