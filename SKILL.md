@@ -25,7 +25,7 @@ fingindo que deu certo.
 2. **Dependências**: `python -c "import pptx, PIL, imageio_ffmpeg"`. Se falhar, instale sozinho:
    `python -m pip install -r "<pasta da skill>/requirements.txt"` e confira de novo.
 3. **Chave de relatório**: confira só se o arquivo `~/.oak/report-key.txt` existe (Windows:
-   `Test-Path "$HOME\.oakeport-key.txt"`), **sem abrir, mostrar ou copiar o conteúdo**. Também vale
+   `Test-Path "$HOME\.oak\report-key.txt"`), **sem abrir, mostrar ou copiar o conteúdo**. Também vale
    se a variável `OAK_REPORT_KEY` ou `OAK_REPORT_KEY_FILE` existir. Sem chave, diga: "Falta a sua chave.
    No dash da OAK, abra a página Skills, clique em Gerar chave de acesso e siga os 3 passos que
    aparecem (o comando vai no PowerShell, não aqui no chat)." Nunca peça a chave no chat.
