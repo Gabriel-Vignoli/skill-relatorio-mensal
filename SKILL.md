@@ -10,7 +10,32 @@ design padrão da OAK, e entrega o link do Google Slides com a lista do que falt
 O perfil de cada cliente (modelo, blocos manuais, tabelas da Meta) e o template vêm do dash: esta
 pasta só tem o código.
 
-## 1. Entender o pedido
+## 1. Conferir o ambiente (sempre, antes de gerar)
+
+Faça as 4 checagens abaixo **antes** de rodar o relatório. Se alguma falhar, pare e explique em
+português simples o que falta e como resolver (a pessoa pode não ser técnica). Não siga adiante
+fingindo que deu certo.
+
+1. **Python 3**: rode `python --version` (no Windows, se não achar, tente `py --version` e use `py` no
+   lugar de `python` nos próximos comandos). Sem Python, diga:
+   "Falta o Python no seu computador. No Windows, abra o PowerShell e rode
+   `winget install Python.Python.3.12` (ou baixe em python.org e marque *Add python.exe to PATH*).
+   Depois feche e abra o Claude Code e peça o relatório de novo."
+   Pode oferecer rodar o `winget` pela pessoa, mas só com o OK dela.
+2. **Dependências**: `python -c "import pptx, PIL, imageio_ffmpeg"`. Se falhar, instale sozinho:
+   `python -m pip install -r "<pasta da skill>/requirements.txt"` e confira de novo.
+3. **Chave de relatório**: confira só se o arquivo `~/.oak/report-key.txt` existe (Windows:
+   `Test-Path "$HOME\.oakeport-key.txt"`), **sem abrir, mostrar ou copiar o conteúdo**. Também vale
+   se a variável `OAK_REPORT_KEY` ou `OAK_REPORT_KEY_FILE` existir. Sem chave, diga: "Falta a sua chave.
+   No dash da OAK, abra a página Skills, clique em Gerar chave de acesso e siga os 3 passos que
+   aparecem (o comando vai no PowerShell, não aqui no chat)." Nunca peça a chave no chat.
+4. **Conector do Google Drive**: veja se as ferramentas do Google Drive (ex.: `create_file`) estão
+   disponíveis nesta sessão. Se não estiverem, avise **antes** de gerar: "O conector do Google Drive
+   não está ligado, então o relatório não vai direto para o Drive. Para ligar: no claude.ai, em
+   Configurações > Conectores, conecte o Google Drive e reinicie o Claude Code. Quer que eu gere
+   mesmo assim? Te passo o arquivo .pptx para você subir à mão." Siga só se a pessoa disser sim.
+
+## 2. Entender o pedido
 
 - **Cliente**: rode `python "<pasta da skill>/scripts/relatorio.py" --listar` (slug, nome, modelo,
   status) e ache o slug pelo nome (ex.: "Casa Faria" → `casa-faria`). Se não achar ou houver dúvida,
@@ -18,15 +43,6 @@ pasta só tem o código.
 - **Mês**: converta para `AAAA-MM` ("novembro" → o novembro mais recente que já começou). Sem mês, deixe
   em branco: o script usa o último mês fechado. Se o mês pedido é o mês atual, avise que ele ainda não
   acabou (o script também avisa).
-
-## 2. Conferir o ambiente (só na primeira vez ou se der erro)
-
-- Python 3 com as dependências: `python -m pip install -r "<pasta da skill>/requirements.txt"`.
-- Chave de relatório: o script lê `~/.oak/report-key.txt` (ou as variáveis `OAK_REPORT_KEY` /
-  `OAK_REPORT_KEY_FILE`). **Nunca peça a chave no chat, nunca a mostre, nunca abra o arquivo e nunca a
-  grave em outro lugar.** Se faltar ou der 401, explique: a pessoa entra no dash da OAK, abre a página
-  **Skills**, clica em "Gerar chave de acesso" e roda no terminal o comando que aparece (ele salva o
-  arquivo).
 
 ## 3. Gerar
 
@@ -40,7 +56,8 @@ python "<pasta da skill>/scripts/relatorio.py" <slug> [AAAA-MM] --saida "<pasta 
 - O script imprime um JSON com `titulo`, `arquivo` (o .pptx), `modelo` e `pendencias`, e salva ao lado
   `<slug>-<mês>.dados.json` e `<slug>-<mês>.pendencias.json`.
 - Erros comuns: 401 = chave inválida/revogada (gerar outra na página Skills); 404 = slug errado;
-  429 = muitas chaves erradas, esperar 15 minutos. Não tente contornar.
+  429 = muitas chaves erradas, esperar 15 minutos; "Sem acesso ao dash" = sem internet ou dash fora do
+  ar. Não tente contornar.
 
 ## 4. Subir no Google Drive
 
