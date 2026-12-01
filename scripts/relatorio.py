@@ -33,6 +33,10 @@ MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "a
          "outubro", "novembro", "dezembro"]
 PAID = {"Paid Social", "Paid Search", "Cross-network", "Paid Shopping", "Paid Video", "Display", "Paid Other"}
 RESULTS = ["actions_lead", "actions_onsite_conversion_messaging_conversation_started_7d", "actions_omni_purchase"]
+# nome da conversão nos criativos (plural, singular)
+UNITS = {"actions_lead": ("leads", "lead"), "actions_onsite_conversion_messaging_conversation_started_7d": ("conversas", "conversa"),
+         "actions_omni_purchase": ("compras", "compra"), "actions_landing_page_view": ("visitas ao site", "visita ao site"),
+         "clicks": ("cliques", "clique")}
 
 
 # ---------------------------------------------------------------- dados
@@ -263,7 +267,8 @@ def creatives_slide(D, ctx, result_key, unit):
         if img: D.put_image(s, pic, str(img))
         else: ctx.manual("Melhores criativos", f"imagem do anúncio {ad['name']}", "a Meta não devolveu a imagem do criativo (anúncio apagado ou link expirado)")
         n = int(ad["metrics"].get(result_key) or 0)
-        D.set_text(s, t1, f"{n} {unit if n != 1 else unit.rstrip('s')}")
+        sing = next((u[1] for u in UNITS.values() if u[0] == unit), unit.rstrip("s"))
+        D.set_text(s, t1, f"{n} {unit if n != 1 else sing}")
         rk = ad.get("_reskey", result_key) if result_key == "_res" else result_key
         rows = [{"platform": p["platform"], "position": p["position"], "res": p["metrics"].get(rk) or 0,
                  "impressions": p["metrics"].get("impressions") or 0} for p in ad.get("placements", [])]
@@ -352,15 +357,16 @@ def build_ecommerce(D, ctx):
     st(s, 182, f"{ctx.mes.capitalize()} contra {ctx.mes}"); st(s, 183, "—%")
     st(s, 184, f"de crescimento no faturamento em relação a {ctx.mes} de {ctx.ano - 1}.")
     st(s, 187, f"{ctx.mes[:3].upper()} {ctx.ano - 1}"); st(s, 188, f"{ctx.mes[:3].upper()} {ctx.ano}")
-    D.blank_values(s, keep=(183,)); D.tag(s)
-    firsts = [f"{n} desde {ctx.first(m)}" for m, n in (((store or {}).get("kind"), loja), ("ga4", "GA4")) if m and ctx.first(m)]
-    ctx.manual(f"{ctx.mes.capitalize()} de {ctx.ano - 1} contra {ctx.mes} de {ctx.ano}", "faturamento, aprovação, conversão e vendas do ano anterior",
-               "o dash só guarda " + (", ".join(firsts) if firsts else "os meses recentes") + f", então não tem {ctx.mes} de {ctx.ano - 1}; precisa de uma carga histórica")
+    D.blank_values(s, keep=(183,))
+    year_ago_slide(D, ctx, s, store, loja, gap)
     # criativos
-    creatives_slide(D, ctx, p.get("resultado", "actions_omni_purchase"), "compras")
+    res = p.get("resultado", "actions_omni_purchase")
+    creatives_slide(D, ctx, res, UNITS.get(res, ("conversões",))[0])
     # produtos e demográfico (a API ainda não traz: manual)
     nao_mensal = (f"a {loja} não está conectada no dash" if not store else
                   "a API do dash ainda não manda os produtos e as regiões do mês" if "products" not in store else
+                  f"o dash ainda não carregou os produtos e os estados de {ctx.mes} da {loja} (a sync grava cada mês fechado)"
+                  if store.get("notLoaded") else
                   f"a {loja} não guarda os pedidos no dash, só os totais por dia" if store.get("products") is None else
                   f"não houve pedidos na {loja} em {ctx.mes}")
     products_slide(D, ctx, S(8), (store or {}).get("products"), (store or {}).get("totals", {}).get("month", {}), loja, nao_mensal)
@@ -429,6 +435,107 @@ def regions_slide(D, ctx, s, regions, tot, loja, motivo):
     rs = sorted(regions[:10], key=lambda r: -r["revenue"])
     D.put_image(s, 353, bar_chart(str(ctx.work / "regioes.png"), [r["name"] for r in rs], [r["revenue"] for r in rs], brl))
     st(s, 354, f"Receita líquida por {regiao} em {ctx.mes} de {ctx.ano}, dos pedidos da {loja}.")
+
+
+def mmss(sec):
+    sec = int(round(sec or 0)); return f"{sec // 60}:{sec % 60:02d}"
+
+
+def seo_six_months(D, ctx, meses6):
+    """Conversão e engajamento do orgânico (GA4) e impressões (Search Console) dos 6 meses até o do relatório."""
+    st, ga, gsc = D.set_text, (ctx.d.get("ga4") or {}), (ctx.d.get("gsc") or {})
+    org, imp = ga.get("organic") or [], gsc.get("months") or []
+    conv_rows = {460: "revenue", 468: "purchases", 476: "conv", 484: "users", 492: "impressions", 500: "ticket"}
+    eng_rows = {527: "time", 535: "pages", 543: "new_users", 551: "bounce"}
+    falta = []
+    for i in range(6):
+        m = (org[i]["metrics"] if i < len(org) else None)
+        g = (imp[i]["metrics"] if i < len(imp) else None)
+        if not m: falta.append(meses6[i].lower())
+        sess, buy, rev = (m or {}).get("sessions"), (m or {}).get("purchases"), (m or {}).get("revenue")
+        vals = {"revenue": brl(rev) if m else None, "purchases": num(buy) if m else None,
+                "conv": pct(buy / sess * 100) if m and sess else None, "users": num(m["users"]) if m else None,
+                "impressions": num(g["impressions"]) if g else None, "ticket": brl(rev / buy) if m and buy else None,
+                "time": mmss(m.get("avg_session_duration")) if m else None,
+                "pages": num(m.get("pages_per_session") or 0, 2) if m else None,
+                "new_users": num(m.get("new_users") or 0) if m else None,
+                "bounce": pct((m.get("bounce_rate") or 0) * 100, 1) if m else None}
+        for base, k in conv_rows.items(): st(D.S(14), base + i, vals[k] or "—")
+        for base, k in eng_rows.items(): st(D.S(15), base + i, vals[k] or "—")
+    if falta:
+        for n in (14, 15): D.tag(D.S(n), "PREENCHER MANUALMENTE: " + ", ".join(falta).upper())
+        motivo = ("o dash ainda não carregou esses meses do GA4 (a sync do GA4 grava cada mês fechado; pedir para carregar 6 meses)"
+                  if not org else "o GA4 não tem dados do orgânico nesses meses (propriedade nova ou tag fora do ar)")
+        ctx.manual("SEO", f"conversão e engajamento orgânicos de {', '.join(falta)}", motivo)
+
+
+def age_gender_slide(D, ctx, s, demo):
+    st = D.set_text
+    D.replace_exact(s, "NOVEMBRO", ctx.mes_ant.upper()); D.replace_exact(s, "DEZEMBRO", ctx.mes.upper())
+    st(s, 625, f"Usuários orgânicos · {ctx.mes_ant} → {ctx.mes}"); D.blank_values(s)
+    ages = ["18-24", "25-34", "35-44", "45-54", "55-64", "65+"]
+    tables = {"prev": ([634, 639, 644, 649, 654, 659], 663), "month": ([675, 680, 685, 690, 695, 700], 705)}
+    falta = []
+    for side, (rows, total_id) in tables.items():
+        data = (demo or {}).get(side) or []
+        if not data:
+            falta.append(ctx.mes_ant if side == "prev" else ctx.mes); continue
+        tm = tf = tt = 0
+        for age, base in zip(ages, rows):
+            m = sum(x["users"] for x in data if x["age"] == age and x["gender"] == "male")
+            f = sum(x["users"] for x in data if x["age"] == age and x["gender"] == "female")
+            t = sum(x["users"] for x in data if x["age"] == age)
+            st(s, base, num(m)); st(s, base + 1, num(f)); st(s, base + 2, num(t))
+            tm, tf, tt = tm + m, tf + f, tt + t
+        st(s, total_id, num(tm)); st(s, total_id + 1, num(tf)); st(s, total_id + 2, num(tt))
+    if falta:
+        D.tag(s)
+        ctx.manual("SEO", f"idade e gênero (GA4): {' e '.join(falta)}",
+                   "o GA4 não devolveu idade e gênero (só mostra com os sinais do Google ligados e volume mínimo de usuários)" if demo
+                   else "o dash ainda não carregou idade e gênero desse mês do GA4 (a sync do GA4 grava cada mês fechado)")
+
+
+def year_ago_slide(D, ctx, s, store, loja, gap):
+    """Mesmo mês do ano anterior: pela loja (se ela já tinha pedidos) ou pelo GA4 (site todo)."""
+    st, d = D.set_text, ctx.d
+    ga = d.get("ga4") or {}
+    ya_store, ya_ga = (store or {}).get("yearAgo"), (ga.get("yearAgo") or {}).get("metrics")
+    cur_store = (store or {}).get("totals", {}).get("month", {})
+    cur_ga = (ga.get("totals") or {}).get("month", {})
+    titulo = f"{ctx.mes.capitalize()} de {ctx.ano - 1} contra {ctx.mes} de {ctx.ano}"
+    if ya_store and cur_store.get("orders"):
+        fonte, a_rev, b_rev, a_n, b_n = loja, ya_store["revenue"], cur_store.get("revenue"), ya_store["orders"], cur_store.get("orders")
+    elif ya_ga and cur_ga.get("purchases") is not None and not gap:
+        fonte, a_rev, b_rev, a_n, b_n = "GA4", ya_ga.get("revenue"), cur_ga.get("revenue"), ya_ga.get("purchases"), cur_ga.get("purchases")
+    else:
+        D.tag(s)
+        firsts = [f"{n} desde {ctx.first(m)}" for m, n in (((store or {}).get("kind"), loja), ("ga4", "GA4")) if m and ctx.first(m)]
+        motivo = ("o GA4 deste mês está incompleto, então a comparação com o ano anterior ficaria errada" if gap and ya_ga else
+                  "o dash ainda não carregou o mesmo mês do ano anterior do GA4 (a sync do GA4 grava junto com cada mês fechado)"
+                  if not ya_ga else "o dash só guarda " + (", ".join(firsts) if firsts else "os meses recentes"))
+        ctx.manual(titulo, "faturamento, aprovação, conversão e vendas do ano anterior", motivo)
+        return
+    st(s, 190, "Faturamento" if fonte != "GA4" else "Faturamento (GA4)")
+    st(s, 191, brl(a_rev or 0)); st(s, 193, brl(b_rev or 0))
+    st(s, 205, num(a_n or 0)); st(s, 207, num(b_n or 0))
+    st(s, 183, ("+" if (b_rev or 0) >= (a_rev or 0) else "−") + num(abs((b_rev - a_rev) / a_rev * 100), 2) + "%" if a_rev else "—%")
+    if b_rev is not None and a_rev and b_rev < a_rev:
+        st(s, 184, f"de queda no faturamento em relação a {ctx.mes} de {ctx.ano - 1}.")
+    # conversão: GA4 nos dois anos
+    if ya_ga and ya_ga.get("sessions") and cur_ga.get("sessions") and not gap:
+        st(s, 201, pct(ya_ga.get("purchases", 0) / ya_ga["sessions"] * 100)); st(s, 203, pct(cur_ga.get("purchases", 0) / cur_ga["sessions"] * 100))
+    # aprovação: pedidos pagos sobre pedidos, só com a loja nos dois anos
+    falta = []
+    if ya_store and ya_store.get("orders") and cur_store.get("orders"):
+        st(s, 196, pct(ya_store["paid"] / ya_store["orders"] * 100)); st(s, 198, pct(cur_store.get("paid_orders", 0) / cur_store["orders"] * 100))
+    else:
+        falta.append("taxa de aprovação")
+    if not (ya_ga and ya_ga.get("sessions") and cur_ga.get("sessions") and not gap):
+        falta.append("taxa de conversão")
+    if falta:
+        D.tag(s, "PREENCHER MANUALMENTE: " + ", ".join(falta).upper())
+        ctx.manual(titulo, ", ".join(falta), (f"a {loja} não tem pedidos de {ctx.mes} de {ctx.ano - 1} no dash" if "taxa de aprovação" in falta else "")
+                   + ("; " if len(falta) > 1 else "") + ("o GA4 não tem esse dado nos dois anos" if "taxa de conversão" in falta else ""))
 
 
 def page_label(url):
@@ -528,10 +635,7 @@ def seo_manual(D, ctx, pages, kw):
         D.blank_values(s)
         for sh in list(s.shapes):
             if sh.has_text_frame and ":" in sh.text_frame.text and len(sh.text_frame.text) <= 5: st(s, sh.shape_id, "—")
-        D.tag(s)
-    ctx.manual("SEO", "conversão e engajamento orgânicos de 6 meses (GA4)",
-               "o dash guarda do GA4 só as sessões por canal; receita, transações, usuários, tempo, páginas por sessão e rejeição do orgânico não são sincronizados"
-               + (f" (e o GA4 só tem dados desde {ctx.first('ga4')})" if ctx.first("ga4") else ""))
+    seo_six_months(D, ctx, meses6)
     gsc = ctx.d.get("gsc") or {}
     sem_gsc = ("o Search Console não está conectado no dash" if not gsc else
                f"o dash ainda não tem as páginas e as buscas de {ctx.mes} (a sync do Search Console grava cada mês fechado; "
@@ -575,18 +679,27 @@ def seo_manual(D, ctx, pages, kw):
                 base = 312 + i * 4; st(s, base, "—"); D.shp(s, base + 1).width = Emu(57150); st(s, base + 2, "—")
             D.delete(s, 353); st(s, 351, "Posição das buscas"); st(s, 354, "Colar o print do Search Console.")
         D.tag(s); ctx.manual("SEO", kind + " do mês (Search Console)", sem_gsc)
+    ga = ctx.d.get("ga4") or {}
+    sem_mes = (f"o dash ainda não tem esse dado do GA4 para {ctx.mes_ant} e {ctx.mes} (a sync do GA4 grava cada mês fechado; "
+               "pedir para carregar os meses)")
+    charts = {17: ("geo", "informações geográficas do orgânico (GA4)", lambda r: r["users"], lambda v: num(v) + " usuários"),
+              18: ("items", "produtos no orgânico (GA4)", lambda r: r["revenue"], brl)}
     for n, pics in ((17, (590, 594)), (18, (609, 613))):
         s = D.S(n)
+        key, what, val, fmt_v = charts[n]
         D.replace_exact(s, "NOVEMBRO", ctx.mes_ant.upper()); D.replace_exact(s, "DEZEMBRO", ctx.mes.upper())
         D.replace_exact(s, "Novembro → dezembro", f"{ctx.mes_ant.capitalize()} → {ctx.mes}")
-        for pid, mes in zip(pics, (ctx.mes_ant, ctx.mes)):
-            ph = D.shp(s, pid); D.note(s, ph.left, ph.top, ph.width, ph.height, f"Colar o print de {mes}"); D.delete(s, pid)
-        D.tag(s)
-    ctx.manual("SEO", "informações geográficas e produtos no orgânico (prints do GA4)", "o dash não sincroniza região nem produtos do tráfego orgânico do GA4")
-    s = D.S(19)
-    D.replace_exact(s, "NOVEMBRO", ctx.mes_ant.upper()); D.replace_exact(s, "DEZEMBRO", ctx.mes.upper())
-    st(s, 625, f"Usuários orgânicos · {ctx.mes_ant} → {ctx.mes}"); D.blank_values(s); D.tag(s)
-    ctx.manual("SEO", "idade e gênero (GA4)", "o dash não sincroniza idade e gênero do GA4 (e o GA4 só mostra esses dados com os sinais do Google ligados)")
+        data, falta = ga.get(key) or {}, []
+        for pid, side, mes in zip(pics, ("prev", "month"), (ctx.mes_ant, ctx.mes)):
+            rows = sorted(data.get(side) or [], key=lambda r: -val(r))[:10]
+            if rows:
+                D.put_image(s, pid, bar_chart(str(ctx.work / f"{key}-{side}.png"), [r["name"] for r in rows], [val(r) for r in rows], fmt_v))
+            else:
+                ph = D.shp(s, pid); D.note(s, ph.left, ph.top, ph.width, ph.height, f"Colar o print de {mes}"); D.delete(s, pid)
+                falta.append(mes)
+        if falta:
+            D.tag(s); ctx.manual("SEO", f"{what}: {' e '.join(falta)}", sem_mes if not data else "o GA4 não devolveu dados do orgânico nesse mês")
+    age_gender_slide(D, ctx, D.S(19), ga.get("demo"))
 
 
 # ---------------------------------------------------------------- modelo local (Casa Faria)
@@ -820,12 +933,14 @@ def coverage_check(ctx):
     for m in used:
         c, label = cov.get(m), SOURCE_LABELS.get(m, m)
         if not c: continue
+        traffic = m in ("ga4", "gsc")  # têm linha todo dia; anúncios e lojas só nos dias com gasto ou pedido
+        if m in SOURCE_LABELS and m not in ("meta", "google", "ga4", "gsc"): continue  # loja: dia sem pedido é normal
         if m == "ga4" and getattr(ctx, "ga4_gap", None): pass  # já avisado com os dias
-        elif d["period"]["complete"] and c["month"] < c["monthDays"]:
+        elif traffic and d["period"]["complete"] and c["month"] < c["monthDays"]:
             avisos.append(f"{label} tem dados de só {c['month']} dos {c['monthDays']} dias de {ctx.mes} no dash (a plataforma não "
                           f"registrou nada nesses dias ou a sincronização falhou): os números de {label} deste mês ficam abaixo do real. "
                           "Conferir na plataforma.")
-        if c["prev"] < c["prevDays"]:
+        if (c["prev"] < c["prevDays"]) if traffic else (c.get("first", "") > d["period"]["prevFrom"]):
             desde = ctx.first(m)
             avisos.append(f"{label} tem só {c['prev']} dos {c['prevDays']} dias de {ctx.mes_ant} no dash"
                           + (f" (começou a guardar em {desde})" if desde else "")
