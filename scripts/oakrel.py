@@ -32,6 +32,9 @@ def _font(size):
     return ImageFont.load_default(size=size)
 
 
+_EMOJI = re.compile("[🀀-🫿☀-➿️‍]")  # a fonte não tem emoji: sairia um quadrado
+
+
 def _wrap2(d, text, font, maxw):
     """Quebra o rótulo em até 2 linhas que cabem em maxw; corta com "…" o que sobrar."""
     words, lines, cur = str(text).split(), [], ""
@@ -68,7 +71,7 @@ def bar_chart(path, labels, values, fmt, w=1640, h=1005):
     maxv = max(values) if values and max(values) > 0 else 1
     for i, (lb, v) in enumerate(zip(labels, values)):
         cy = 10 + i * rowh + rowh / 2
-        lines = _wrap2(d, lb, font, labw - pad - 12)
+        lines = _wrap2(d, _EMOJI.sub("", str(lb)).strip() or str(lb), font, labw - pad - 12)
         y0 = cy - lh * (len(lines) - 1) / 2
         for k, ln in enumerate(lines):
             d.text((12, y0 + k * lh), ln, fill="#0B0F1A", font=font, anchor="lm")
