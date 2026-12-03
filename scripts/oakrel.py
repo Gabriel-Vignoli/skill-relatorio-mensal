@@ -32,20 +32,49 @@ def _font(size):
     return ImageFont.load_default(size=size)
 
 
+def _wrap2(d, text, font, maxw):
+    """Quebra o rótulo em até 2 linhas que cabem em maxw; corta com "…" o que sobrar."""
+    words, lines, cur = str(text).split(), [], ""
+    for wd in words:
+        t = (cur + " " + wd).strip()
+        if d.textlength(t, font=font) <= maxw or not cur: cur = t
+        else:
+            lines.append(cur); cur = wd
+            if len(lines) == 2: break
+    if len(lines) < 2 and cur: lines.append(cur)
+    rest = len(" ".join(lines)) < len(" ".join(words))
+    last = lines[-1] if lines else ""
+    if rest or d.textlength(last, font=font) > maxw:
+        while (d.textlength(last + "…", font=font) > maxw) and len(last) > 1: last = last[:-1].rstrip()
+        last += "…"
+    lines[-1:] = [last]
+    for i, ln in enumerate(lines[:-1]):
+        while d.textlength(ln, font=font) > maxw and len(ln) > 1: ln = ln[:-1]
+        lines[i] = ln
+    return lines[:2]
+
+
 def bar_chart(path, labels, values, fmt, w=1640, h=1005):
-    """Barras horizontais (rótulo, barra azul, valor) num PNG branco, para os slides que eram print."""
+    """Barras horizontais (rótulo, barra azul, valor) num PNG branco, para os slides que eram print.
+    Passe w e h na proporção da caixa do slide: put_image corta o que não couber."""
     from PIL import Image, ImageDraw
     img = Image.new("RGB", (w, h), "white"); d = ImageDraw.Draw(img)
-    font, n = _font(30), max(len(labels), 1)
-    rowh, labw, valw = (h - 20) / n, int(w * 0.36), int(w * 0.17)
+    n = max(len(labels), 1)
+    rowh = (h - 20) / n
+    font = _font(max(18, min(36, int(rowh * 0.30))))
+    lh = font.size * 1.15
+    labw, pad = int(w * 0.40), 20
+    valw = int(max([d.textlength(fmt(v), font=font) for v in values] or [0])) + 30
     maxv = max(values) if values and max(values) > 0 else 1
     for i, (lb, v) in enumerate(zip(labels, values)):
         cy = 10 + i * rowh + rowh / 2
-        t = str(lb)
-        while d.textlength(t, font=font) > labw - 24 and len(t) > 4: t = t[:-2].rstrip() + "…"
-        d.text((8, cy), t, fill="#0B0F1A", font=font, anchor="lm")
-        bw = max(6, (w - labw - valw - 24) * v / maxv)
-        d.rounded_rectangle([labw, cy - rowh * 0.2, labw + bw, cy + rowh * 0.2], radius=8, fill="#1B6FEA")
+        lines = _wrap2(d, lb, font, labw - pad - 12)
+        y0 = cy - lh * (len(lines) - 1) / 2
+        for k, ln in enumerate(lines):
+            d.text((12, y0 + k * lh), ln, fill="#0B0F1A", font=font, anchor="lm")
+        bw = max(6, (w - labw - valw - pad) * v / maxv)
+        bh = min(rowh * 0.2, 22)
+        d.rounded_rectangle([labw, cy - bh, labw + bw, cy + bh], radius=8, fill="#1B6FEA")
         d.text((labw + bw + 14, cy), fmt(v), fill="#0B0F1A", font=font, anchor="lm")
     img.save(path)
     return path

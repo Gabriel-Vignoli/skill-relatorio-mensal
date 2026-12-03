@@ -693,7 +693,8 @@ def seo_manual(D, ctx, pages, kw):
         for pid, side, mes in zip(pics, ("prev", "month"), (ctx.mes_ant, ctx.mes)):
             rows = sorted(data.get(side) or [], key=lambda r: -val(r))[:10]
             if rows:
-                D.put_image(s, pid, bar_chart(str(ctx.work / f"{key}-{side}.png"), [r["name"] for r in rows], [val(r) for r in rows], fmt_v))
+                ph = D.shp(s, pid); cw = 1600; ch = int(cw * ph.height / ph.width)  # mesma proporção da caixa: nada é cortado
+                D.put_image(s, pid, bar_chart(str(ctx.work / f"{key}-{side}.png"), [r["name"] for r in rows], [val(r) for r in rows], fmt_v, cw, ch))
             else:
                 ph = D.shp(s, pid); D.note(s, ph.left, ph.top, ph.width, ph.height, f"Colar o print de {mes}"); D.delete(s, pid)
                 falta.append(mes)
