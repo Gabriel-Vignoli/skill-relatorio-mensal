@@ -943,9 +943,14 @@ def coverage_check(ctx):
                           "Conferir na plataforma.")
         if (c["prev"] < c["prevDays"]) if traffic else (c.get("first", "") > d["period"]["prevFrom"]):
             desde = ctx.first(m)
-            avisos.append(f"{label} tem só {c['prev']} dos {c['prevDays']} dias de {ctx.mes_ant} no dash"
-                          + (f" (começou a guardar em {desde})" if desde else "")
-                          + f": a comparação com {ctx.mes_ant} fica distorcida.")
+            if desde:
+                avisos.append(f"{label} só tem dados desde {desde} (antes disso a conta não tinha dado: o cliente "
+                              f"começou depois ou a fonte foi ligada ao dash com histórico curto), então {ctx.mes_ant} "
+                              f"está incompleto ({c['prev']} de {c['prevDays']} dias) e a comparação com {ctx.mes_ant} "
+                              "não é justa. Tirar a variação do slide ou explicar ao cliente.")
+            else:
+                avisos.append(f"{label} tem só {c['prev']} dos {c['prevDays']} dias de {ctx.mes_ant} no dash: a "
+                              f"comparação com {ctx.mes_ant} não é justa. Tirar a variação do slide ou explicar ao cliente.")
     for a in reversed(avisos): ctx.aviso(a)
 
 
