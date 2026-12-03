@@ -141,6 +141,7 @@ class Ctx:
         self.mes_seg = MESES[m % 12]
         self.ano_ant_curto = per["prevMonth"][2:4]
         self.pend = []  # o que fica para preencher à mão
+        self.sem_variacao = {}  # fonte -> DD/MM de início, quando a variação saiu do slide
 
     def manual(self, onde, o_que, motivo=""):
         self.pend.append(f"{onde}: {o_que}" + (f". Por quê: {motivo}" if motivo else ""))
@@ -151,6 +152,13 @@ class Ctx:
     def first(self, mod):
         f = (self.d.get("coverage") or {}).get(mod, {}).get("first")
         return "/".join(reversed(f.split("-"))) if f else None
+
+    def inicio(self, mod):
+        """DD/MM em que a fonte começou, quando começou depois do 1º dia do mês anterior (comparação injusta)."""
+        per = self.d["period"]
+        f = (self.d.get("coverage") or {}).get(mod, {}).get("first")
+        if not f or not (per["prevFrom"] < f <= per["to"]): return None
+        return f"{f[8:10]}/{f[5:7]}"
 
 
 def var_txt(a, b, f, up):
@@ -168,10 +176,15 @@ def fmt(v, f):
     return f(v)
 
 
-def fill_comparison(D, s, ctx, eyebrow, title, rows):
-    """rows: [(rótulo, mês anterior, mês, formato, sobe_é_bom)]; None = preencher à mão."""
+def fill_comparison(D, s, ctx, eyebrow, title, rows, fonte=None):
+    """rows: [(rótulo, mês anterior, mês, formato, sobe_é_bom)]; None = preencher à mão.
+    fonte: módulo do dash (meta, google); se ela começou depois do 1º dia do mês anterior, a variação sai do slide."""
+    inicio = ctx.inicio(fonte) if fonte else None
+    if inicio: ctx.sem_variacao[fonte] = inicio
     D.set_text(s, 123, eyebrow); D.set_text(s, 125, title)
-    D.set_text(s, 126, f"{ctx.mes_ant[:3].capitalize()} {ctx.ano_ant_curto} – {ctx.mes[:3].capitalize()} {str(ctx.ano)[2:]}")
+    D.set_text(s, 126, f"Campanha iniciada em {inicio}" if inicio else
+               f"{ctx.mes_ant[:3].capitalize()} {ctx.ano_ant_curto} – {ctx.mes[:3].capitalize()} {str(ctx.ano)[2:]}")
+    if inicio: D.widen_right(s, 126, 3000000)  # cabe numa linha
     D.set_text(s, 128, ctx.mes_ant.upper()); D.set_text(s, 129, ctx.mes.upper())
     labels = comparison_rows(D, s, len(rows))
     faltam = []
@@ -179,7 +192,7 @@ def fill_comparison(D, s, ctx, eyebrow, title, rows):
         D.set_text(s, lab, name)
         D.set_text(s, lab + 1, fmt(a, f)); D.widen_right(s, lab + 1, 1800000)
         D.set_text(s, lab + 2, fmt(b, f))
-        txt, color = var_txt(a, b, f, up)
+        txt, color = ("—", GRAY) if inicio else var_txt(a, b, f, up)
         D.set_text(s, lab + 3, txt, color)
         if b is None: faltam.append(name.lower())
     if faltam:
@@ -811,7 +824,7 @@ def build_local(D, ctx):
     for i, t in enumerate(tables):
         rows, res = local_table_rows(d, t, p.get("resultado", "auto"))
         main_res = main_res or res
-        fill_comparison(D, slides[i], ctx, "● META ADS", t["titulo"], rows)
+        fill_comparison(D, slides[i], ctx, "● META ADS", t["titulo"], rows, fonte="meta")
         for side, idx in (("prev", 1), ("month", 2)):
             conv = next((r[idx] for r in rows if r[0] == "Conversões"), None)
             if conv: meta_total[side] += conv
@@ -829,7 +842,7 @@ def build_local(D, ctx):
             ("CTR", rate("prev", "clk", "impr", 100), rate("month", "clk", "impr", 100), pct, True),
             ("Conversões", gv("prev", "conv"), gv("month", "conv"), num, True),
             ("Custo/Conv.", rate("prev", "spend", "conv"), rate("month", "spend", "conv"), brl, False),
-            ("Investimento", gv("prev", "spend"), gv("month", "spend"), brl, True)])
+            ("Investimento", gv("prev", "spend"), gv("month", "spend"), brl, True)], fonte="google")
 
     opener(D, S(10), OPENERS[10], "02", "Melhores criativos", "Os anúncios da Meta que mais trouxeram conversões no mês.", ["META ADS"])
     creatives_slide(D, ctx, main_res or "actions_lead", "conversões")
@@ -943,7 +956,11 @@ def coverage_check(ctx):
                           "Conferir na plataforma.")
         if (c["prev"] < c["prevDays"]) if traffic else (c.get("first", "") > d["period"]["prevFrom"]):
             desde = ctx.first(m)
-            if desde:
+            if m in ctx.sem_variacao:
+                avisos.append(f"{label} só tem dados desde {desde}, então {ctx.mes_ant} está incompleto ({c['prev']} de "
+                              f"{c['prevDays']} dias). A variação já saiu do slide, que mostra \"Campanha iniciada em "
+                              f"{ctx.sem_variacao[m]}\"; os números de {ctx.mes_ant} continuam lá. Conferir se faz sentido.")
+            elif desde:
                 avisos.append(f"{label} só tem dados desde {desde} (antes disso a conta não tinha dado: o cliente "
                               f"começou depois ou a fonte foi ligada ao dash com histórico curto), então {ctx.mes_ant} "
                               f"está incompleto ({c['prev']} de {c['prevDays']} dias) e a comparação com {ctx.mes_ant} "
