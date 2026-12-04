@@ -161,6 +161,27 @@ class Ctx:
         return f"{f[8:10]}/{f[5:7]}"
 
 
+def ga4_mes(ctx, side):
+    """(carregado, orgânico) do mês do relatório ("month") ou do anterior ("prev").
+    A sync do GA4 grava todos os blocos do mês juntos (totais, orgânico, regiões, produtos, idade e
+    gênero, ano anterior). Se o orgânico ou as regiões do mês vieram, o mês foi carregado e um bloco
+    vazio é o GA4 sem dado, não falta de carga."""
+    ga = ctx.d.get("ga4") or {}
+    key = ctx.d["period"]["month" if side == "month" else "prevMonth"]
+    org = next((o.get("metrics") for o in ga.get("organic") or [] if o.get("month") == key), None)
+    return bool(org or (ga.get("geo") or {}).get(side)), org or {}
+
+
+GA4_NAO_CARREGADO = "o dash ainda não carregou {mes} do GA4 (usar Sincronizar no GA4 do cliente, em Conexões, e gerar de novo)"
+
+
+def juntar_motivos(motivos):
+    """[(modelo com {mes}, mês)] -> uma frase por motivo, com os meses juntos ("outubro e novembro")."""
+    grupos = {}
+    for modelo, mes in motivos: grupos.setdefault(modelo, []).append(mes)
+    return "; ".join(m.format(mes=" e ".join(ms)) for m, ms in grupos.items())
+
+
 def var_txt(a, b, f, up):
     if a is None or b is None: return "—", GRAY
     if f is pct:
@@ -488,11 +509,15 @@ def age_gender_slide(D, ctx, s, demo):
     st(s, 625, f"Usuários orgânicos · {ctx.mes_ant} → {ctx.mes}"); D.blank_values(s)
     ages = ["18-24", "25-34", "35-44", "45-54", "55-64", "65+"]
     tables = {"prev": ([634, 639, 644, 649, 654, 659], 663), "month": ([675, 680, 685, 690, 695, 700], 705)}
-    falta = []
+    falta, motivos = [], []
     for side, (rows, total_id) in tables.items():
         data = (demo or {}).get(side) or []
         if not data:
-            falta.append(ctx.mes_ant if side == "prev" else ctx.mes); continue
+            mes = ctx.mes_ant if side == "prev" else ctx.mes
+            falta.append(mes)
+            motivos.append(("o GA4 não devolveu idade e gênero de {mes} (só mostra com os sinais do Google ligados e um "
+                            "mínimo de usuários orgânicos)" if ga4_mes(ctx, side)[0] else GA4_NAO_CARREGADO, mes))
+            continue
         tm = tf = tt = 0
         for age, base in zip(ages, rows):
             m = sum(x["users"] for x in data if x["age"] == age and x["gender"] == "male")
@@ -503,9 +528,7 @@ def age_gender_slide(D, ctx, s, demo):
         st(s, total_id, num(tm)); st(s, total_id + 1, num(tf)); st(s, total_id + 2, num(tt))
     if falta:
         D.tag(s)
-        ctx.manual("SEO", f"idade e gênero (GA4): {' e '.join(falta)}",
-                   "o GA4 não devolveu idade e gênero (só mostra com os sinais do Google ligados e volume mínimo de usuários)" if demo
-                   else "o dash ainda não carregou idade e gênero desse mês do GA4 (a sync do GA4 grava cada mês fechado)")
+        ctx.manual("SEO", f"idade e gênero (GA4): {' e '.join(falta)}", juntar_motivos(motivos))
 
 
 def year_ago_slide(D, ctx, s, store, loja, gap):
@@ -524,7 +547,8 @@ def year_ago_slide(D, ctx, s, store, loja, gap):
         D.tag(s)
         firsts = [f"{n} desde {ctx.first(m)}" for m, n in (((store or {}).get("kind"), loja), ("ga4", "GA4")) if m and ctx.first(m)]
         motivo = ("o GA4 deste mês está incompleto, então a comparação com o ano anterior ficaria errada" if gap and ya_ga else
-                  "o dash ainda não carregou o mesmo mês do ano anterior do GA4 (a sync do GA4 grava junto com cada mês fechado)"
+                  (f"o GA4 não tem dado de {ctx.mes} de {ctx.ano - 1} (a propriedade ainda não coletava nessa época)"
+                   if ga4_mes(ctx, "month")[0] else GA4_NAO_CARREGADO.format(mes=ctx.mes))
                   if not ya_ga else "o dash só guarda " + (", ".join(firsts) if firsts else "os meses recentes"))
         ctx.manual(titulo, "faturamento, aprovação, conversão e vendas do ano anterior", motivo)
         return
@@ -693,8 +717,13 @@ def seo_manual(D, ctx, pages, kw):
             D.delete(s, 353); st(s, 351, "Posição das buscas"); st(s, 354, "Colar o print do Search Console.")
         D.tag(s); ctx.manual("SEO", kind + " do mês (Search Console)", sem_gsc)
     ga = ctx.d.get("ga4") or {}
-    sem_mes = (f"o dash ainda não tem esse dado do GA4 para {ctx.mes_ant} e {ctx.mes} (a sync do GA4 grava cada mês fechado; "
-               "pedir para carregar os meses)")
+    def sem_dado(key, side):  # modelo com {mes}
+        ok, org = ga4_mes(ctx, side)
+        if not ok: return GA4_NAO_CARREGADO
+        if key == "geo": return "o GA4 não devolveu regiões do orgânico em {mes}"
+        if not org.get("purchases"): return "não houve venda pelo orgânico em {mes} (o GA4 só lista produto vendido)"
+        return ("o GA4 não devolveu os produtos vendidos pelo orgânico em {mes} "
+                "(conferir se a loja manda os itens no evento de compra)")
     charts = {17: ("geo", "informações geográficas do orgânico (GA4)", lambda r: r["users"], lambda v: num(v) + " usuários"),
               18: ("items", "produtos no orgânico (GA4)", lambda r: r["revenue"], brl)}
     for n, pics in ((17, (590, 594)), (18, (609, 613))):
@@ -702,7 +731,7 @@ def seo_manual(D, ctx, pages, kw):
         key, what, val, fmt_v = charts[n]
         D.replace_exact(s, "NOVEMBRO", ctx.mes_ant.upper()); D.replace_exact(s, "DEZEMBRO", ctx.mes.upper())
         D.replace_exact(s, "Novembro → dezembro", f"{ctx.mes_ant.capitalize()} → {ctx.mes}")
-        data, falta = ga.get(key) or {}, []
+        data, falta, motivos = ga.get(key) or {}, [], []
         for pid, side, mes in zip(pics, ("prev", "month"), (ctx.mes_ant, ctx.mes)):
             rows = sorted(data.get(side) or [], key=lambda r: -val(r))[:10]
             if rows:
@@ -710,9 +739,9 @@ def seo_manual(D, ctx, pages, kw):
                 D.put_image(s, pid, bar_chart(str(ctx.work / f"{key}-{side}.png"), [r["name"] for r in rows], [val(r) for r in rows], fmt_v, cw, ch))
             else:
                 ph = D.shp(s, pid); D.note(s, ph.left, ph.top, ph.width, ph.height, f"Colar o print de {mes}"); D.delete(s, pid)
-                falta.append(mes)
+                falta.append(mes); motivos.append((sem_dado(key, side), mes))
         if falta:
-            D.tag(s); ctx.manual("SEO", f"{what}: {' e '.join(falta)}", sem_mes if not data else "o GA4 não devolveu dados do orgânico nesse mês")
+            D.tag(s); ctx.manual("SEO", f"{what}: {' e '.join(falta)}", juntar_motivos(motivos))
     age_gender_slide(D, ctx, D.S(19), ga.get("demo"))
 
 
