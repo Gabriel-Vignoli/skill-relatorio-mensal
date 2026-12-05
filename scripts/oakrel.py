@@ -143,6 +143,14 @@ class Deck:
         sh, c = self.shp(slide, sid), self.shp(slide, card_sid); sh.left, sh.width = c.left, c.width
         for p in sh.text_frame.paragraphs: p.alignment = PP_ALIGN.CENTER
 
+    def clone(self, slide, sid):
+        """Cópia de uma forma no mesmo slide (id novo), para repetir um card do template."""
+        el = copy.deepcopy(self.shp(slide, sid)._element)
+        nid = max(sh.shape_id for sh in slide.shapes) + 1
+        el.find(".//" + qn("p:cNvPr")).set("id", str(nid))
+        slide.shapes._spTree.append(el)
+        return self.shp(slide, nid)
+
     def delete(self, slide, *sids):
         for sid in sids:
             el = self.shp(slide, sid)._element; el.getparent().remove(el)

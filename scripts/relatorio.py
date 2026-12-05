@@ -16,6 +16,7 @@ from pathlib import Path
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.util import Emu, Pt
+from pptx.enum.text import PP_ALIGN
 
 import oakrel
 from oakrel import BLUE, GRAY, INK, MANUAL, Deck, bar_chart, brl, comparison_rows, num, pct, placement_label
@@ -207,6 +208,9 @@ def fill_comparison(D, s, ctx, eyebrow, title, rows, fonte=None):
                f"{ctx.mes_ant[:3].capitalize()} {ctx.ano_ant_curto} – {ctx.mes[:3].capitalize()} {str(ctx.ano)[2:]}")
     if inicio: D.widen_right(s, 126, 3000000)  # cabe numa linha
     D.set_text(s, 128, ctx.mes_ant.upper()); D.set_text(s, 129, ctx.mes.upper())
+    if len(title) > 24:  # título longo numa linha só, até encostar na data
+        t, dt = D.shp(s, 125), D.shp(s, 126)
+        t.width = Emu(max(t.width, dt.left - t.left - 150000))
     labels = comparison_rows(D, s, len(rows))
     faltam = []
     for lab, (name, a, b, f, up) in zip(labels, rows):
@@ -217,7 +221,8 @@ def fill_comparison(D, s, ctx, eyebrow, title, rows, fonte=None):
         D.set_text(s, lab + 3, txt, color)
         if b is None: faltam.append(name.lower())
     if faltam:
-        D.tag(s, "PREENCHER MANUALMENTE: " + ", ".join(faltam).upper())
+        txt = "PREENCHER MANUALMENTE: " + ", ".join(faltam).upper()
+        D.tag(s, txt if len(txt) <= 70 else MANUAL)
         ctx.manual(title, ", ".join(faltam), getattr(ctx, "faltam_motivo", None)
                    or "o dash não tem esse dado para o mês (fonte não conectada ou sem dados no período)")
 
@@ -312,6 +317,41 @@ def creatives_slide(D, ctx, result_key, unit):
 
 
 # ---------------------------------------------------------------- modelo e-commerce (Braga)
+# blocos do modelo e-commerce (perfil.blocos; sem o campo = todos menos "canais", o relatório da Braga)
+BLOCOS = ["metricas", "comparativo", "canais", "ano_anterior", "criativos", "produtos", "regioes", "email",
+          "seo_conversao", "seo_engajamento", "seo_paginas", "seo_geografia", "seo_produtos", "seo_publico", "palavras_chave"]
+BLOCOS_PADRAO = [b for b in BLOCOS if b != "canais"]
+COMP_LINHAS = ["sessoes", "custo_sessao", "vendas", "custo_conv", "captado", "faturado", "ticket", "conversao", "investimento"]
+COMP_PADRAO = [x for x in COMP_LINHAS if x != "custo_conv"]
+GOOGLE_CHANNELS = {"Paid Search", "Cross-network", "Paid Shopping", "Paid Video", "Display"}
+
+
+def channel_rows(ctx, plataforma):
+    """Comparativo de um canal pago: sessões do GA4 (Paid Social ou canais do Google) e vendas, faturamento
+    captado e investimento da própria plataforma."""
+    d = ctx.d
+    ch = (d.get("ga4") or {}).get("channels") or {"month": {}, "prev": {}}
+    def side(k):
+        if plataforma == "meta":
+            m = ((d.get("meta") or {}).get("daily") or {}).get(k, {})
+            sess = (ch.get(k) or {}).get("Paid Social") if ch.get(k) else None
+            buy, rev, spend = m.get(COMPRA), m.get(COMPRA_VALOR), m.get("spend")
+        else:
+            m = ((d.get("google") or {}).get("totals") or {}).get(k, {})
+            sess = sum(v for n, v in ch[k].items() if n in GOOGLE_CHANNELS) if ch.get(k) else None
+            buy, rev, spend = m.get("conversions"), m.get("conversionvalue"), m.get("spend")
+        if getattr(ctx, "ga4_gap", None) and k == "month": sess = None
+        return dict(sessions=sess, cps=(spend / sess) if spend is not None and sess else None, purchases=buy,
+                    custo_conv=(spend / buy) if spend is not None and buy else None, revenue=rev,
+                    ticket=(rev / buy) if rev and buy else None, conv=(buy / sess * 100) if buy is not None and sess else None,
+                    invest=spend)
+    a, b = side("prev"), side("month")
+    return [("Sessões", a["sessions"], b["sessions"], num, True), ("Custo por sessão", a["cps"], b["cps"], brl, False),
+            ("Vendas", a["purchases"], b["purchases"], num, True), ("Custo/Conv.", a["custo_conv"], b["custo_conv"], brl, False),
+            ("Faturamento captado", a["revenue"], b["revenue"], brl, True), ("Ticket médio", a["ticket"], b["ticket"], brl, True),
+            ("Taxa de conversão", a["conv"], b["conv"], pct, True), ("Investimento", a["invest"], b["invest"], brl, True)]
+
+
 def build_ecommerce(D, ctx):
     d, p = ctx.d, ctx.p
     S, st = D.S, D.set_text
@@ -349,19 +389,29 @@ def build_ecommerce(D, ctx):
                   "orgânico, custo por sessão e faturamento captado ficaram em branco; receita e pedidos vêm da loja e estão certos.")
     if not d["available"]["ga4"]: ctx.manual("Métricas gerais", "receita, pedidos e sessões", "o GA4 não está conectado no dash")
 
-    sections = [("Métricas gerais", "Comparativos · Melhores criativos · Produtos · Demográfico")]
-    has_email = bool(d.get("edrone"))
+    blocos = set(p.get("blocos") or BLOCOS_PADRAO)
+    tem = blocos.__contains__
+    seo_b = [b for b in ("seo_conversao", "seo_engajamento", "seo_paginas", "seo_geografia", "seo_produtos", "seo_publico", "palavras_chave") if tem(b)]
+    sub = [x for x, b in (("Comparativos", tem("comparativo") or tem("ano_anterior") or tem("canais")), ("Melhores criativos", tem("criativos")),
+                          ("Produtos", tem("produtos")), ("Demográfico", tem("regioes"))) if b]
+    sections = [("Métricas gerais", " · ".join(sub))]
+    has_email = bool(d.get("edrone")) and tem("email")
     if has_email: sections.append(("CRM", f"E-mail ({email_label(d)})"))
-    sections.append(("SEO", "Resultados · Páginas · Público · Palavras-chave"))
+    seo_sub = [x for x, b in (("Resultados", tem("seo_conversao") or tem("seo_engajamento")), ("Páginas", tem("seo_paginas")),
+                              ("Público", tem("seo_geografia") or tem("seo_produtos") or tem("seo_publico")), ("Palavras-chave", tem("palavras_chave"))) if b]
+    if seo_b: sections.append(("SEO", " · ".join(seo_sub)))
     sections.append(("Alinhamento", "Próximos passos"))
-    cover_index_close(D, ctx, f"Os resultados do mês em mídia paga, CRM e SEO, comparados com {ctx.mes_ant} de "
-                      f"{ctx.ano if ctx.mes != 'janeiro' else ctx.ano - 1} e com {ctx.mes} de {ctx.ano - 1}.",
+    areas = ["mídia paga"] + (["CRM"] if has_email else []) + (["SEO"] if seo_b else [])
+    cover_index_close(D, ctx, f"Os resultados do mês em {', '.join(areas[:-1]) + ' e ' + areas[-1] if len(areas) > 1 else areas[0]}, "
+                      f"comparados com {ctx.mes_ant} de {ctx.ano if ctx.mes != 'janeiro' else ctx.ano - 1}"
+                      + (f" e com {ctx.mes} de {ctx.ano - 1}." if tem("ano_anterior") else "."),
                       " · ".join(x[0] for x in sections), sections)
     pages, kw = D.duplicate(S(8)), D.duplicate(S(9))
 
     # 01 abertura
     opener(D, S(3), OPENERS[3], "01", "Métricas gerais", f"Receita, pedidos, tráfego e investimento de {ctx.mes}.",
-           ["COMPARATIVOS", "CRIATIVOS", "PRODUTOS", "DEMOGRÁFICO"])
+           [x.upper().replace("MELHORES ", "") for x in sub])
+    comp_limpo = D.duplicate(S(5)) if tem("canais") else None
     # métricas gerais (árvore)
     s = S(4); st(s, 80, f"{ctx.mes.capitalize()} de {ctx.ano}")
     vals = {84: fmt(b["revenue"], brl), 87: fmt(b["purchases"], num), 90: fmt(b["ticket"], brl), 93: fmt(b["conv"], pct),
@@ -369,22 +419,33 @@ def build_ecommerce(D, ctx):
             105: fmt(b["midia"], num), 108: fmt(b["organico"], num), 111: brl(b["invest"]), 114: fmt(b["cps"], brl)}
     for sid, v in vals.items():
         st(s, sid, v); D.fit_to(s, sid, sid - 2); D.fit_to(s, sid - 1, sid - 2)
-    if gap:
+    if not tem("metricas"): pass
+    elif gap:
         D.tag(s, f"PREENCHER MANUALMENTE: SESSÕES, CONVERSÃO, MÍDIA, ORGÂNICO E CPS (GA4 SEM DADOS {dias_txt(gap).upper()})")
         ctx.manual("Métricas gerais", "sessões, taxa de conversão, mídia, orgânico e custo por sessão", ctx.faltam_motivo)
     elif b["itens"] is None:
         D.tag(s, f"PREENCHER MANUALMENTE: ITENS/PEDIDO E PREÇO MÉDIO ({loja.upper()})")
         ctx.manual("Métricas gerais", f"itens/pedido e preço médio ({loja})", f"a {loja} não está conectada no dash")
     # comparativo
-    fill_comparison(D, S(5), ctx, "● COMPARATIVOS", f"{ctx.mes_ant.capitalize()} × {ctx.mes}", [
-        ("Sessões", a["sessions"], b["sessions"], num, True),
-        ("Custo por sessão", a["cps"], b["cps"], brl, False),
-        ("Vendas", a["purchases"], b["purchases"], num, True),
-        ("Faturamento captado (GA4)", a["ga_revenue"], b["ga_revenue"], brl, True),
-        ("Faturamento faturado", a["faturado"], b["faturado"], brl, True),
-        ("Ticket médio", a["ticket"], b["ticket"], brl, True),
-        ("Taxa de conversão", a["conv"], b["conv"], pct, True),
-        ("Investimento", a["invest"], b["invest"], brl, True)])
+    cc = lambda x: (x["invest"] / x["purchases"]) if x["invest"] is not None and x["purchases"] else None
+    comp = {"sessoes": ("Sessões", a["sessions"], b["sessions"], num, True),
+            "custo_sessao": ("Custo por sessão", a["cps"], b["cps"], brl, False),
+            "vendas": ("Vendas", a["purchases"], b["purchases"], num, True),
+            "custo_conv": ("Custo/Conv.", cc(a), cc(b), brl, False),
+            "captado": ("Faturamento captado (GA4)", a["ga_revenue"], b["ga_revenue"], brl, True),
+            "faturado": ("Faturamento faturado", a["faturado"], b["faturado"], brl, True),
+            "ticket": ("Ticket médio", a["ticket"], b["ticket"], brl, True),
+            "conversao": ("Taxa de conversão", a["conv"], b["conv"], pct, True),
+            "investimento": ("Investimento", a["invest"], b["invest"], brl, True)}
+    if tem("comparativo"):
+        fill_comparison(D, S(5), ctx, "● COMPARATIVOS", f"{ctx.mes_ant.capitalize()} × {ctx.mes}" + (" · geral" if tem("canais") else ""),
+                        [comp[k] for k in (p.get("comparativo_linhas") or COMP_PADRAO) if k in comp])
+    canais = []
+    if tem("canais"):
+        for plat, nome in (("meta", "Meta Ads"), ("google", "Google Ads")):
+            if not d["available"].get(plat): continue
+            sc = D.duplicate(comp_limpo); canais.append(sc)
+            fill_comparison(D, sc, ctx, "● COMPARATIVOS", f"{ctx.mes_ant.capitalize()} × {ctx.mes} · {nome}", channel_rows(ctx, plat), fonte=plat)
     # ano anterior (manual)
     s = S(6)
     st(s, 181, f"{ctx.mes[:3].upper()} {str(ctx.ano - 1)[2:]} – {ctx.mes[:3].upper()} {str(ctx.ano)[2:]}")
@@ -392,10 +453,10 @@ def build_ecommerce(D, ctx):
     st(s, 184, f"de crescimento no faturamento em relação a {ctx.mes} de {ctx.ano - 1}.")
     st(s, 187, f"{ctx.mes[:3].upper()} {ctx.ano - 1}"); st(s, 188, f"{ctx.mes[:3].upper()} {ctx.ano}")
     D.blank_values(s, keep=(183,))
-    year_ago_slide(D, ctx, s, store, loja, gap)
+    if tem("ano_anterior"): year_ago_slide(D, ctx, s, store, loja, gap)
     # criativos
     res = p.get("resultado", "actions_omni_purchase")
-    creatives_slide(D, ctx, res, UNITS.get(res, ("conversões",))[0])
+    if tem("criativos"): creatives_slide(D, ctx, res, UNITS.get(res, ("conversões",))[0])
     # produtos e demográfico (a API ainda não traz: manual)
     nao_mensal = (f"a {loja} não está conectada no dash" if not store else
                   "a API do dash ainda não manda os produtos e as regiões do mês" if "products" not in store else
@@ -403,21 +464,23 @@ def build_ecommerce(D, ctx):
                   if store.get("notLoaded") else
                   f"a {loja} não guarda os pedidos no dash, só os totais por dia" if store.get("products") is None else
                   f"não houve pedidos na {loja} em {ctx.mes}")
-    products_slide(D, ctx, S(8), (store or {}).get("products"), (store or {}).get("totals", {}).get("month", {}), loja, nao_mensal)
-    regions_slide(D, ctx, S(9), (store or {}).get("regions"), (store or {}).get("totals", {}).get("month", {}), loja, nao_mensal)
+    if tem("produtos"): products_slide(D, ctx, S(8), (store or {}).get("products"), (store or {}).get("totals", {}).get("month", {}), loja, nao_mensal)
+    if tem("regioes"): regions_slide(D, ctx, S(9), (store or {}).get("regions"), (store or {}).get("totals", {}).get("month", {}), loja, nao_mensal)
 
-    order = [S(1), S(2), S(3), S(4), S(5), S(6), S(7), S(8), S(9)]
+    order = [S(1), S(2), S(3)] + [x for x, b in ((S(4), "metricas"), (S(5), "comparativo")) if tem(b)] + canais
+    order += [x for x, b in ((S(6), "ano_anterior"), (S(7), "criativos"), (S(8), "produtos"), (S(9), "regioes")) if tem(b)]
     n = 2
     if has_email:
         opener(D, S(10), OPENERS[10], f"0{n}", "CRM", "Resultados de e-mail marketing no mês.", [f"E-MAIL · {email_label(d).upper()}"])
         email_slide(D, ctx, b["email_sessions"])
         order += [S(10), S(11)]; n += 1
-    # SEO (o GA4 por canal e o Search Console por mês ainda não vêm na API: manual)
-    opener(D, S(13), OPENERS[13], f"0{n}", "SEO", "Resultados orgânicos dos últimos seis meses, páginas, público e palavras-chave.",
-           ["RESULTADOS", "PÁGINAS", "PÚBLICO", "PALAVRAS-CHAVE"])
-    seo_manual(D, ctx, pages, kw)
-    order += [S(13), S(14), S(15), pages, S(17), S(18), S(19), kw]
-    n += 1
+    if seo_b:
+        opener(D, S(13), OPENERS[13], f"0{n}", "SEO", "Resultados orgânicos dos últimos seis meses, páginas, público e palavras-chave.",
+               [x.upper() for x in seo_sub])
+        seo_manual(D, ctx, pages, kw, blocos)
+        order += [S(13)] + [x for x, b in ((S(14), "seo_conversao"), (S(15), "seo_engajamento"), (pages, "seo_paginas"),
+                                           (S(17), "seo_geografia"), (S(18), "seo_produtos"), (S(19), "seo_publico"), (kw, "palavras_chave")) if tem(b)]
+        n += 1
     alignment(D, ctx, f"0{n}")
     order += [S(22), S(23)]
     D.order(order)
@@ -653,7 +716,7 @@ def flow_names(flows):
     return out
 
 
-def seo_manual(D, ctx, pages, kw):
+def seo_manual(D, ctx, pages, kw, blocos=None):
     st = D.set_text
     meses6 = []
     y, m = ctx.ano, MESES.index(ctx.mes) + 1
@@ -672,7 +735,10 @@ def seo_manual(D, ctx, pages, kw):
         D.blank_values(s)
         for sh in list(s.shapes):
             if sh.has_text_frame and ":" in sh.text_frame.text and len(sh.text_frame.text) <= 5: st(s, sh.shape_id, "—")
+    tem = (lambda b: True) if blocos is None else blocos.__contains__
+    n_pend = len(ctx.pend)
     seo_six_months(D, ctx, meses6)
+    if not (tem("seo_conversao") or tem("seo_engajamento")): del ctx.pend[n_pend:]
     gsc = ctx.d.get("gsc") or {}
     sem_gsc = ("o Search Console não está conectado no dash" if not gsc else
                f"o dash ainda não tem as páginas e as buscas de {ctx.mes} (a sync do Search Console grava cada mês fechado; "
@@ -703,6 +769,7 @@ def seo_manual(D, ctx, pages, kw):
     # páginas e palavras-chave sem dado do mês: tabelas vazias para preencher
     for s, kind in ((pages, "páginas"), (kw, "palavras-chave")):
         if (kind == "páginas" and gsc.get("pages")) or (kind == "palavras-chave" and gsc.get("queries")): continue
+        if not tem("seo_paginas" if kind == "páginas" else "palavras_chave"): continue
         if kind == "páginas":
             st(s, 240, "● SEO"); st(s, 242, "Páginas mais acessadas"); st(s, 243, f"Orgânico · {ctx.mes} de {ctx.ano}")
             D.widen_right(s, 243, 3400000); st(s, 245, "PÁGINA"); st(s, 246, "CLIQUES"); st(s, 247, "IMPRESSÕES")
@@ -727,6 +794,7 @@ def seo_manual(D, ctx, pages, kw):
     charts = {17: ("geo", "informações geográficas do orgânico (GA4)", lambda r: r["users"], lambda v: num(v) + " usuários"),
               18: ("items", "produtos no orgânico (GA4)", lambda r: r["revenue"], brl)}
     for n, pics in ((17, (590, 594)), (18, (609, 613))):
+        if not tem("seo_geografia" if n == 17 else "seo_produtos"): continue
         s = D.S(n)
         key, what, val, fmt_v = charts[n]
         D.replace_exact(s, "NOVEMBRO", ctx.mes_ant.upper()); D.replace_exact(s, "DEZEMBRO", ctx.mes.upper())
@@ -742,7 +810,7 @@ def seo_manual(D, ctx, pages, kw):
                 falta.append(mes); motivos.append((sem_dado(key, side), mes))
         if falta:
             D.tag(s); ctx.manual("SEO", f"{what}: {' e '.join(falta)}", juntar_motivos(motivos))
-    age_gender_slide(D, ctx, D.S(19), ga.get("demo"))
+    if tem("seo_publico"): age_gender_slide(D, ctx, D.S(19), ga.get("demo"))
 
 
 # ---------------------------------------------------------------- modelo local (Casa Faria)
@@ -753,8 +821,20 @@ LOCAL_ROWS = {  # chave: (rótulo, formato, sobe_é_bom)
     "taxa_engajamento": ("Taxa de engajamento", pct, True), "custo_engajamento": ("Custo de engajamento", brl, False),
     "visitas_perfil": ("Visitas ao perfil", num, True), "custo_visita": ("Custo/Visita", brl, False),
     "novos_seguidores": ("Novos seguidores", num, True), "conversas": ("Conversas", num, True),
+    "mensagens": ("Mensagens", num, True), "compras": ("Compras", num, True), "custo_compra": ("Custo/Compra", brl, False),
+    "total_conv": ("Total conv.", num, True), "custo_total_conv": ("Custo/Conv.", brl, False),
+    "faturamento": ("Faturamento", brl, True), "roas": ("ROAS", lambda v: num(v, 2), True),
+    "video_p25": ("Visualização 25%", num, True), "video_p50": ("Visualização 50%", num, True),
+    "video_p75": ("Visualização 75%", num, True), "video_p95": ("Visualização 95%", num, True),
 }
+GOOGLE_ROWS = {"impressoes": ("Impressões", num, True), "cliques": ("Cliques", num, True), "ctr": ("CTR", pct, True),
+               "conversoes": ("Conversões", num, True), "custo_conv": ("Custo/Conv.", brl, False),
+               "investimento": ("Investimento", brl, True)}
+GOOGLE_PADRAO = [{"titulo": "Google Ads", "filtro": "", "linhas": list(GOOGLE_ROWS)}]
+COMPRA, COMPRA_VALOR = "actions_omni_purchase", "action_values_omni_purchase"
 CONVERSA = "actions_onsite_conversion_messaging_conversation_started_7d"
+BASE_KEYS = {"alcance", "impressoes", "investimento", "conversoes", "custo_conv", "ctr", "cliques", "engajamento",
+             "taxa_engajamento", "custo_engajamento", "visitas_perfil", "custo_visita", "novos_seguidores", "conversas", "mensagens"}
 
 
 def pick_result(pref, *metric_dicts):
@@ -811,7 +891,7 @@ def local_table_rows(d, tabela, result_pref):
         if key == "reach": return mm.get("reach") if mm else None
         if mm and key in mm: return mm[key]
         if key in daily: return daily[key]
-        if mm and key.startswith("actions_"): return 0
+        if mm and key.startswith(("actions_", "video_")): return 0
         return daily.get(key, 0) if daily else None
 
     def val(side, k):
@@ -824,99 +904,237 @@ def local_table_rows(d, tabela, result_pref):
             "engajamento": eng, "taxa_engajamento": (eng / imp * 100) if eng is not None and imp else None,
             "custo_engajamento": (spend / eng) if spend is not None and eng else None,
             "visitas_perfil": None, "custo_visita": None, "novos_seguidores": None,
-            "conversas": g(side, CONVERSA),
-        }[k]
+            "conversas": g(side, CONVERSA), "mensagens": g(side, CONVERSA),
+        }[k] if k in BASE_KEYS else extra(side, k, spend)
+
+    def extra(side, k, spend):
+        buy, value, msg = g(side, COMPRA), g(side, COMPRA_VALOR), g(side, CONVERSA)
+        tot = (buy or 0) + (msg or 0) if buy is not None or msg is not None else None
+        if k.startswith("video_"): return g(side, k)
+        return {"compras": buy, "custo_compra": (spend / buy) if spend is not None and buy else None,
+                "total_conv": tot, "custo_total_conv": (spend / tot) if spend is not None and tot else None,
+                "faturamento": value, "roas": (value / spend) if value is not None and spend else None}[k]
     for k in tabela["linhas"]:
         label, f, up = LOCAL_ROWS[k]
         out.append((label, val("prev", k), val("month", k), f, up))
     return out, res
 
 
+def google_table_rows(d, tabela):
+    """Linhas de uma tabela do Google Ads: conta inteira (filtro vazio) ou as campanhas cujo nome contém o filtro."""
+    g, f = d.get("google") or {}, (tabela.get("filtro") or "").lower()
+    def side(k):
+        if not f: return (g.get("totals") or {}).get(k) or {}
+        out = {}
+        for c in g.get("campaigns", []):
+            if f in c["name"].lower():
+                for m, v in (c.get(k) or {}).items(): out[m] = out.get(m, 0) + (v or 0)
+        return out
+    def val(m, k):
+        imp, clk, conv, spend = m.get("impressions"), m.get("clicks"), m.get("conversions"), m.get("spend")
+        return {"impressoes": imp, "cliques": clk, "ctr": (clk / imp * 100) if clk is not None and imp else None,
+                "conversoes": conv, "custo_conv": (spend / conv) if spend is not None and conv else None,
+                "investimento": spend}[k]
+    a, b = side("prev"), side("month")
+    return [(GOOGLE_ROWS[k][0], val(a, k), val(b, k), GOOGLE_ROWS[k][1], GOOGLE_ROWS[k][2]) for k in tabela["linhas"]]
+
+
+def funnel_steps(ctx):
+    """Etapas do funil do perfil: Leads gerenciador → Leads recebidos → etapas do CRM → vendas → faturamento."""
+    p = ctx.p
+    etapas = p.get("funil_etapas") or [p.get("funil_meio") or {"rotulo": "NEGOCIAÇÕES", "etapas": ["Negociação", "Proposta"]}]
+    return etapas, p.get("funil_vendas", True), p.get("funil_faturamento", True)
+
+
+PERDA = re.compile(r"perd|desist|cancel|descart", re.I)
+
+
+def crm_counts(ctx, side):
+    """Leads recebidos, cada etapa do funil e vendas do CRM num lado (month/prev); None sem CRM."""
+    d, p = ctx.d, ctx.p
+    if not (d["available"]["crm"] and d.get("crm") and "funil" not in p["manual"]): return None
+    c = d["crm"].get(side) or {}
+    etapas, _, _ = funnel_steps(ctx)
+    by = c.get("byStage") or {}
+    # funil acumulado: quem está na etapa ou já passou dela (na ordem das etapas do CRM), sem as perdas
+    ordem = [x for x in (d["crm"].get("stages") or []) if not PERDA.search(x)]
+    pos = lambda nome: next((i for i, x in enumerate(ordem) if x.lower() == nome.lower()), None)
+    def acum(et):
+        idx = [i for i, x in enumerate(ordem) if any(e.lower() in x.lower() for e in et["etapas"])]
+        if not idx: return sum(v for k, v in by.items() if any(e.lower() in k.lower() for e in et["etapas"]))
+        return sum(v for k, v in by.items() if pos(k) is not None and pos(k) >= min(idx))
+    return {"leads": c.get("leads"), "mids": [acum(et) for et in etapas], "sales": c.get("sales"), "value": c.get("salesValue")}
+
+
+def funnel_slide(D, ctx, meta_leads):
+    """Slide 'Resultado geral' do modelo local: só os cards do funil do cliente, em linha, com a taxa entre as etapas."""
+    d, p, s, st = ctx.d, ctx.p, D.S(4), D.set_text
+    etapas, com_vendas, com_fat = funnel_steps(ctx)
+    goo = ((d.get("google") or {}).get("totals") or {}).get("month", {})
+    gerenciador = (meta_leads or 0) + (goo.get("conversions") or 0)
+    c = crm_counts(ctx, "month")
+    steps = [("LEADS GERENCIADOR", gerenciador), ("LEADS RECEBIDOS", c["leads"] if c else None)]
+    steps += [(et["rotulo"], c["mids"][i] if c else None) for i, et in enumerate(etapas)]
+    if com_vendas: steps.append((p.get("rotulo_vendas", "VENDAS"), c["sales"] if c else None))
+    st(s, 77, "● RESULTADO GERAL"); st(s, 79, p.get("funil_titulo") or "Funil de leads")
+    st(s, 80, f"{ctx.mes.capitalize()} de {ctx.ano}")
+    # o template é a árvore das métricas gerais: tira as linhas (imagem) e usa um card como molde
+    D.delete(s, 81)
+    molde = (94, 95, 96)
+    sobra = [i for i in range(82, 115) if i not in molde]
+    D.delete(s, *sobra)
+    n = len(steps)
+    IN = 914400
+    left, width, top, h, gap = 1630000, 8940000, int(2.45 * IN), int(1.45 * IN), int(0.62 * IN)
+    w = (width - gap * (n - 1)) // n
+
+    def card(x, cw, y, lab, txt, last=False):
+        bx, t, val = (D.shp(s, k) for k in molde) if last else (D.clone(s, k) for k in molde)
+        bx.left, bx.top, bx.width, bx.height = Emu(x), Emu(y), Emu(cw), Emu(h)
+        for sh, yy, hh, size in ((t, y + int(0.17 * IN), int(0.42 * IN), 10), (val, y + int(0.68 * IN), int(0.55 * IN), 26)):
+            sh.left, sh.width, sh.top, sh.height = Emu(x + 60000), Emu(cw - 120000), Emu(yy), Emu(hh)
+            sh.text_frame.word_wrap = True
+        st(s, t.shape_id, lab); st(s, val.shape_id, txt)
+        for sh, size in ((t, 10), (val, 26)):
+            for para in sh.text_frame.paragraphs:
+                para.alignment = PP_ALIGN.CENTER
+                for r in para.runs: r.font.size = Pt(size)
+
+    fat_card = com_fat
+    for i, (lab, v) in enumerate(steps):
+        x = left + i * (w + gap)
+        card(x, w, top, lab, num(v) if v is not None else "—", last=(i == n - 1 and not fat_card))
+        if i:  # seta com a taxa da etapa anterior para esta (a partir dos leads recebidos)
+            prev = steps[i - 1][1]
+            taxa = pct(v / prev * 100, 0) if i >= 2 and v is not None and prev else ("" if i == 1 else "—%")
+            D.note(s, x - gap, top + int(0.35 * IN), gap, int(0.3 * IN), "→", size=16)
+            if taxa: D.note(s, x - gap, top + int(0.75 * IN), gap, int(0.3 * IN), taxa, size=11, color=BLUE)
+    if fat_card:
+        fat = c["value"] if c else None
+        fw = int(2.9 * IN)
+        card(left + (width - fw) // 2, fw, top + h + int(0.55 * IN), "FATURAMENTO", brl(fat) if fat is not None else "R$ —", last=True)
+    und = (d.get("crm") or {}).get("undated") or 0
+    if c and und:
+        ctx.manual("Resultado geral", f"conferir {und} leads sem data na planilha",
+                   f"a planilha de leads tem {und} linhas sem data de entrada, que ficam fora de {ctx.mes}" +
+                   (" (por isso o funil saiu zerado)" if not c["leads"] else ""))
+    if not c:
+        nomes = ", ".join(x[0].lower() for x in steps[1:]) + (" e faturamento" if com_fat else "")
+        D.tag(s, "PREENCHER MANUALMENTE: " + nomes.upper())
+        ctx.manual("Resultado geral", f"funil ({nomes})",
+                   "o CRM ou a planilha de leads do cliente não está conectada no dash (ou está com erro)")
+
+
+def crm_comparison(D, ctx, s, titulo, a_side, b_side):
+    """Comparativo do CRM (leads, etapas e vendas) entre dois lados; sem dado = '—' para preencher."""
+    etapas, com_vendas, _ = funnel_steps(ctx)
+    a, b = (crm_counts(ctx, a_side) if a_side else None), crm_counts(ctx, b_side)
+    labels = ["Leads"] + [et["rotulo"].capitalize() for et in etapas] + ([ctx.p.get("rotulo_vendas", "VENDAS").capitalize()] if com_vendas else [])
+    def vals(c): return ([c["leads"]] + c["mids"] + ([c["sales"]] if com_vendas else [])) if c else [None] * len(labels)
+    rows = [(lab, x, y, num, True) for lab, x, y in zip(labels, vals(a), vals(b))]
+    fill_comparison(D, s, ctx, "● RESULTADO GERAL", titulo, rows)
+    return a is not None and b is not None
+
+
+def extra_slide(D, ctx, ex):
+    """Slide que o dash não tem (perfil.slides_extras): tabela para preencher ou moldura para o print."""
+    titulo = ex.get("titulo", "").replace("{mes}", ctx.mes).replace("{mes_ant}", ctx.mes_ant)
+    if ex.get("tipo") == "tabela":
+        s = D.duplicate(ctx.comp_limpo); rows, auto = [], False
+        for ln in ex.get("linhas", []):
+            if isinstance(ln, dict) and ln.get("meta") in LOCAL_ROWS:
+                r, _ = local_table_rows(ctx.d, {"filtro": ln.get("filtro", ""), "linhas": [ln["meta"]]}, ctx.p.get("resultado", "auto"))
+                lab, x, y, f, up = r[0]; rows.append((ln.get("rotulo") or lab, x, y, f, up)); auto = True
+            else:
+                rows.append((ln.get("rotulo") if isinstance(ln, dict) else ln, None, None, num, True))
+        ctx.faltam_motivo = ex.get("motivo") or "não existe fonte desse dado no dash"
+        fill_comparison(D, s, ctx, f"● {ex.get('secao', 'RESULTADO GERAL').upper()}", titulo, rows)
+        del ctx.faltam_motivo
+        return s
+    s = D.duplicate(D.S(12)); st = D.set_text
+    st(s, 419, f"● {ex.get('secao', 'RESULTADO GERAL').upper()}"); st(s, 421, titulo)
+    D.shp(s, 421).width = Emu(5600000)
+    st(s, 422, ex.get("subtitulo") or f"{ctx.mes.capitalize()} de {ctx.ano}"); D.widen_right(s, 422, 3400000)
+    ph = D.shp(s, 424); D.note(s, ph.left, ph.top, ph.width, ph.height, ex.get("dica") or f"Colar o print de {ctx.mes}")
+    D.delete(s, 424); D.tag(s)
+    ctx.manual(titulo, ex.get("dica") or "colar o print", ex.get("motivo") or "não existe fonte desse dado no dash")
+    return s
+
+
 def build_local(D, ctx):
     d, p = ctx.d, ctx.p
     S, st = D.S, D.set_text
     has_google = d["available"]["google"]
+    # sem nenhuma mídia no dash, o padrão continua: tabela da Meta e criativos para preencher à mão
+    has_meta = bool(d["available"].get("meta")) or not has_google
     funil = not p.get("sem_funil")
-    sections = [("Métricas Ads", "Meta Ads · Google Ads" if has_google else "Meta Ads"),
-                ("Melhores criativos", "Os anúncios com mais conversões")]
+    extras = p.get("slides_extras") or []
+    def ex_titles(where): return [e["titulo"].split(" (")[0] for e in extras if e.get("apos", "resultado") == where and e.get("tipo") == "tabela"]
+    tables = (p.get("tabelas_meta") or []) if has_meta else []
+    gtables = (p.get("tabelas_google") or GOOGLE_PADRAO) if has_google else []
+    plats = (["Meta Ads"] if tables else []) + (["Google Ads"] if gtables else [])
+    sub1 = " · ".join(plats + ex_titles("metricas"))
+    sections = [("Métricas Ads", sub1)]
+    if has_meta: sections.append(("Melhores criativos", "Os anúncios com mais conversões"))
     if funil: sections.append(("Resultado geral", "Leads · Funil de vendas"))
     sections.append(("Alinhamento", "Próximos passos"))
-    cover_index_close(D, ctx, f"Os resultados do mês em {'Meta Ads e Google Ads' if has_google else 'Meta Ads'}, "
+    cover_index_close(D, ctx, f"Os resultados do mês em {' e '.join(plats) or 'mídia paga'}, "
                       f"comparados com {ctx.mes_ant} de {ctx.ano if ctx.mes != 'janeiro' else ctx.ano - 1}.",
                       " · ".join(x[0] for x in sections), sections)
-    opener(D, S(3), OPENERS[3], "01", "Métricas Ads", f"Alcance, impressões, investimento e conversões de {ctx.mes}.",
-           ["META ADS", "GOOGLE ADS"] if has_google else ["META ADS"])
+    l0 = (tables[0]["linhas"] if tables else gtables[0]["linhas"] if gtables else [])
+    sub_m = ("Alcance, impressões, investimento e conversões" if "alcance" in l0 else
+             "Impressões, cliques, investimento e conversões" if "cliques" in l0 else "Investimento e resultados")
+    opener(D, S(3), OPENERS[3], "01", "Métricas Ads", f"{sub_m} de {ctx.mes}.",
+           [x.upper() for x in plats])
 
-    tables = p.get("tabelas_meta") or []
-    slides = [S(5)] + [D.duplicate(S(5)) for _ in range(len(tables) - 1 + (1 if has_google else 0))]
+    ctx.comp_limpo = D.duplicate(S(5))  # molde para tabelas extras e comparativos do CRM (fica fora do relatório)
+    n_tab = len(tables) + len(gtables)
+    slides = [S(5)] + [D.duplicate(S(5)) for _ in range(max(n_tab, 1) - 1)]
     main_res, meta_total = None, {"prev": 0, "month": 0}
     for i, t in enumerate(tables):
         rows, res = local_table_rows(d, t, p.get("resultado", "auto"))
         main_res = main_res or res
         fill_comparison(D, slides[i], ctx, "● META ADS", t["titulo"], rows, fonte="meta")
         for side, idx in (("prev", 1), ("month", 2)):
-            conv = next((r[idx] for r in rows if r[0] == "Conversões"), None)
+            conv = next((r[idx] for r in rows if r[0] in ("Conversões", "Total conv.")), None)
             if conv: meta_total[side] += conv
-    if has_google:
-        g = d["google"]["totals"]
-        def gv(side, k):
-            m = g[side]
-            return {"impr": m.get("impressions"), "clk": m.get("clicks"), "conv": m.get("conversions"), "spend": m.get("spend")}[k]
-        def rate(side, a, b, mult=1):
-            x, y = gv(side, a), gv(side, b)
-            return (x / y * mult) if x is not None and y else None
-        fill_comparison(D, slides[-1], ctx, "● GOOGLE ADS", "Google Ads", [
-            ("Impressões", gv("prev", "impr"), gv("month", "impr"), num, True),
-            ("Cliques", gv("prev", "clk"), gv("month", "clk"), num, True),
-            ("CTR", rate("prev", "clk", "impr", 100), rate("month", "clk", "impr", 100), pct, True),
-            ("Conversões", gv("prev", "conv"), gv("month", "conv"), num, True),
-            ("Custo/Conv.", rate("prev", "spend", "conv"), rate("month", "spend", "conv"), brl, False),
-            ("Investimento", gv("prev", "spend"), gv("month", "spend"), brl, True)], fonte="google")
+    for j, t in enumerate(gtables):
+        fill_comparison(D, slides[len(tables) + j], ctx, "● GOOGLE ADS", t["titulo"], google_table_rows(d, t), fonte="google")
+    if not n_tab:
+        D.tag(slides[0]); ctx.manual("Métricas Ads", "tabela de mídia", "nem a Meta nem o Google Ads estão conectados no dash")
 
-    opener(D, S(10), OPENERS[10], "02", "Melhores criativos", "Os anúncios da Meta que mais trouxeram conversões no mês.", ["META ADS"])
-    creatives_slide(D, ctx, main_res or "actions_lead", "conversões")
-
-    order = [S(1), S(2), S(3)] + slides + [S(10), S(7)]
-    n = 3
+    order = [S(1), S(2), S(3)] + slides + [extra_slide(D, ctx, e) for e in extras if e.get("apos") == "metricas"]
+    n = 2
+    if has_meta:
+        opener(D, S(10), OPENERS[10], f"0{n}", "Melhores criativos", "Os anúncios da Meta que mais trouxeram conversões no mês.", ["META ADS"])
+        creatives_slide(D, ctx, main_res or "actions_lead", "conversões")
+        order += [S(10), S(7)] + [extra_slide(D, ctx, e) for e in extras if e.get("apos") == "criativos"]
+        n += 1
     if funil:
-        opener(D, S(13), OPENERS[13], "03", "Resultado geral", "Leads do mês e o funil até a venda.", ["LEADS", "FUNIL DE VENDAS"])
-        result_tree(D, ctx, meta_total["month"])
-        order += [S(13), S(4)]; n = 4
+        opener(D, S(13), OPENERS[13], f"0{n}", "Resultado geral", "Leads do mês e o funil até a venda.", ["LEADS", "FUNIL DE VENDAS"])
+        funnel_slide(D, ctx, meta_total["month"])
+        order += [S(13), S(4)]
+        if p.get("funil_comparativo"):
+            sem_crm = "o CRM ou a planilha de leads do cliente não está conectada no dash (ou está com erro)"
+            s1 = D.duplicate(ctx.comp_limpo)
+            ctx.faltam_motivo = sem_crm
+            crm_comparison(D, ctx, s1, f"{ctx.mes_ant.capitalize()} × {ctx.mes}", "prev", "month")
+            s2 = D.duplicate(ctx.comp_limpo)
+            ok = crm_comparison(D, ctx, s2, f"{ctx.mes.capitalize()} de {ctx.ano - 1} × {ctx.ano}", None, "month")
+            del ctx.faltam_motivo
+            st(s2, 126, f"{ctx.mes[:3].capitalize()} {str(ctx.ano - 1)[2:]} – {ctx.mes[:3].capitalize()} {str(ctx.ano)[2:]}")
+            st(s2, 128, f"{ctx.mes[:3].upper()} {ctx.ano - 1}"); st(s2, 129, f"{ctx.mes[:3].upper()} {ctx.ano}")
+            if crm_counts(ctx, "month"):
+                D.tag(s2, "PREENCHER MANUALMENTE: " + f"{ctx.mes} de {ctx.ano - 1}".upper())
+            ctx.manual("Comparativo do CRM", f"leads e etapas de {ctx.mes} de {ctx.ano - 1}", "o dash não guarda o CRM do ano anterior")
+            order += [s1, s2]
+        n += 1
+    order += [extra_slide(D, ctx, e) for e in extras if e.get("apos", "resultado") == "resultado"]
     if "revisao_planejamento" in p["manual"]:
         ctx.manual("Revisão do planejamento", "texto do slide", "é texto do time, não existe fonte de dados")
     alignment(D, ctx, f"0{n}")
     order += [S(22), S(23)]
     D.order(order)
-
-
-def result_tree(D, ctx, meta_leads):
-    d, p, s, st = ctx.d, ctx.p, D.S(4), D.set_text
-    goo = ((d.get("google") or {}).get("totals") or {}).get("month", {})
-    meta_spend = ((d.get("meta") or {}).get("daily") or {}).get("month", {}).get("spend", 0)
-    leads = (meta_leads or 0) + (goo.get("conversions") or 0)
-    inv = meta_spend + (goo.get("spend") or 0)
-    crm = d.get("crm") if d["available"]["crm"] and "funil" not in p["manual"] else None
-    meio = p.get("funil_meio") or {"rotulo": "NEGOCIAÇÕES", "etapas": ["Negociação", "Proposta"]}
-    if crm:
-        c = crm["month"]
-        mid = sum(v for k, v in c["byStage"].items() if any(e.lower() in k.lower() for e in meio["etapas"]))
-        fat, vendas = c["salesValue"], c["sales"]
-        vals = dict(fat=brl(fat), vendas=num(vendas), ticket=brl(fat / vendas) if vendas else "R$ —",
-                    taxa=pct(vendas / c["leads"] * 100) if c["leads"] else "—", rec=num(c["leads"]), mid=num(mid))
-    else:
-        vals = dict(fat="R$ —", vendas="—", ticket="R$ —", taxa="—%", rec="—", mid="—")
-    st(s, 77, "● RESULTADO GERAL"); st(s, 79, "Resultado geral"); st(s, 80, f"{ctx.mes.capitalize()} de {ctx.ano}")
-    cards = {83: ("FATURAMENTO", vals["fat"]), 86: (p.get("rotulo_vendas", "VENDAS"), vals["vendas"]),
-             89: ("TICKET MÉDIO", vals["ticket"]), 92: ("LEAD → VENDA", vals["taxa"]),
-             95: ("LEADS GERENCIADOR", num(leads)), 98: ("LEADS RECEBIDOS", vals["rec"]), 101: (meio["rotulo"], vals["mid"]),
-             104: ("META ADS", num(meta_leads or 0)), 107: ("GOOGLE ADS", num(goo.get("conversions") or 0)),
-             110: ("INVESTIMENTO", brl(inv)), 113: ("CUSTO/LEAD", brl(inv / leads) if leads else "R$ —")}
-    for lab, (t, v) in cards.items():
-        st(s, lab, t); st(s, lab + 1, v); D.fit_to(s, lab, lab - 1); D.fit_to(s, lab + 1, lab - 1)
-    if not crm:
-        D.tag(s, f"PREENCHER MANUALMENTE: FATURAMENTO, VENDAS, TICKET, LEADS RECEBIDOS E {meio['rotulo']}")
-        ctx.manual("Resultado geral", f"funil de vendas (faturamento, vendas, ticket, leads recebidos, {meio['rotulo'].lower()})",
-                   "o cliente não tem CRM nem planilha de leads conectados no dash")
 
 
 def replace_everywhere(prs, old, new):
