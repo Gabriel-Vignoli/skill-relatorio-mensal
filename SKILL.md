@@ -85,13 +85,15 @@ Em português, curto:
 
 ## O que a skill faz e o que não faz
 
-- Modelos: **ecommerce** (métricas gerais, comparativo, ano anterior, criativos, produtos, demográfico,
-  e-mail, SEO, alinhamento) e **local** (Meta Ads e Google Ads só com os campos do relatório manual,
-  criativos, resultado geral com o funil do CRM, alinhamento). O perfil de cada cliente fica no dash;
-  para mudar, fale com o Gabriel (não existe arquivo de perfil nesta pasta).
-- Fica manual (etiqueta azul): o que o dash ainda não traz (produtos e estados da loja, páginas e
-  buscas do Search Console por mês, SEO do GA4, ano anterior, visitas ao perfil e novos seguidores
-  vindos do anúncio) e o que o cliente faz fora do dash.
+- Modelos: **ecommerce** (métricas gerais, comparativos, ano anterior, criativos, produtos,
+  demográfico, e-mail, SEO, alinhamento) e **local** (tabelas da Meta e do Google Ads, criativos,
+  funil do CRM, alinhamento). Cada cliente recebe **só o que o relatório manual dele tem**: o perfil
+  do cliente diz quais slides, tabelas, linhas e etapas do funil entram, e quais slides extras vão
+  para preencher à mão. O perfil fica no dash (tela Configurar do cliente, bloco "Relatório
+  mensal"); não existe arquivo de perfil nesta pasta. Cliente sem perfil = padrão do modelo.
+- Fica manual (etiqueta azul): o que a fonte não tem no dash (loja não conectada, CRM com erro,
+  visitas ao perfil e novos seguidores vindos do anúncio, mês sem dado no GA4), os slides extras do
+  perfil (ex.: painel de outro sistema, lista de leads, prints) e o que o cliente faz fora do dash.
 - Textos do time (próximos passos, revisão do planejamento) vêm com um rascunho: o time revisa.
 - Moeda: a do cliente (vem do dash; loja no exterior sai em euro).
 - E-mail: edrone (carga manual) ou Klaviyo (sync); na Klaviyo os números são das campanhas enviadas no mês.

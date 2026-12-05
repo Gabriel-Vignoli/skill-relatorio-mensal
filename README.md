@@ -4,12 +4,13 @@ Skill do Claude Code da OAK Agência que gera o relatório mensal de um cliente 
 e sobe no Google Drive como Google Slides.
 
 Este repositório tem só o código. Os dados, o perfil de cada cliente e o template ficam no dash, atrás
-de uma chave pessoal: sem a chave, a skill não faz nada.
+de uma chave pessoal: sem a chave, a skill não faz nada. O que entra no relatório de cada cliente
+(slides, tabelas, funil, slides extras) se ajusta no dash, na tela Configurar do cliente.
 
 ## Instalar
 
-O jeito fácil: no dash da OAK, página **Skills**, siga os 3 passos (gerar a chave, copiar a instrução
-para o Claude, pedir o relatório).
+O jeito fácil: no dash da OAK, página **Skills**, escolha Windows ou macOS e siga os 4 passos (preparar o computador,
+gerar a chave, copiar a instrução para o Claude, pedir o relatório).
 
 À mão:
 
