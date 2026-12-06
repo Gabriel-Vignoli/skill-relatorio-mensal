@@ -1,7 +1,7 @@
 # Skill `relatorio-mensal` (Claude Code)
 
 Skill do Claude Code da OAK Agência que gera o relatório mensal de um cliente a partir do dash da OAK
-e sobe no Google Drive como Google Slides.
+e sobe no Google Drive como Google Slides, na pasta do cliente (`<ano>/Relatórios/<MM - Mês>`, criando as pastas que faltarem; a pasta do cliente é cadastrada no dash, em Configurar › Relatório mensal).
 
 Este repositório tem só o código. Os dados, o perfil de cada cliente e o template ficam no dash, atrás
 de uma chave pessoal: sem a chave, a skill não faz nada. O que entra no relatório de cada cliente

@@ -61,21 +61,50 @@ python "<pasta da skill>/scripts/relatorio.py" <slug> [AAAA-MM] --saida "<pasta 
 
 ## 4. Subir no Google Drive
 
-Com o conector do Google Drive: `create_file` com o `.pptx`, `contentMimeType`
-`application/vnd.openxmlformats-officedocument.presentationml.presentation` e o `titulo` do JSON
-(ele converte para Google Slides). Mande o arquivo por referência (`sha256:<hash>:<caminho>`; calcule o
-hash com `sha256sum` ou `python -c "import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" <arquivo>`).
-Se a pessoa disser a pasta do Drive do cliente, use-a como `parentId`.
+O JSON do script traz `drive`: `pasta_cliente` (ID da pasta do cliente no Drive, vem do dash) e
+`caminho` (ex.: `["2026", "Relatórios", "11 - Novembro"]`). O relatório vai para
+`<pasta do cliente>/2026/Relatórios/11 - Novembro`, como o time já organiza à mão.
+
+**Achar a pasta do mês**, um nível por vez, a partir de `pasta_cliente`:
+`search_files` com `parentId = '<id>' and mimeType = 'application/vnd.google-apps.folder'`
+(`excludeContentSnippets: true`). Compare os nomes sem diferenciar maiúscula, acento e espaços em
+volta do hífen ("Relatorios" = "Relatórios", "11-Novembro" = "11 - Novembro"). Achou, desce para ela.
+
+**Pasta do caminho que não existe** (ano, `Relatórios` ou mês):
+- Veja a permissão em `~/.oak/drive.json` (`{"criar_pastas": true}` ou `false`).
+- Sem o arquivo, pergunte **uma vez**: "A pasta `<nome>` não existe no Drive da <cliente>. Quando
+  faltar uma pasta do caminho (ano, Relatórios, mês), posso criar sozinho daqui para frente?
+  (sim / não, pergunte sempre)". Grave a resposta em `~/.oak/drive.json` e siga.
+- `true`: crie com `create_file` (`title` = o nome do caminho, `contentMimeType`
+  `application/vnd.google-apps.folder`, `parentId` = a pasta de cima) e avise numa linha:
+  "Criei `2026/Relatórios/12 - Dezembro` na Pacifiq."
+- `false`: pergunte antes de cada criação; se a pessoa não quiser, salve na última pasta que existe.
+- **Nunca crie a pasta do cliente** nem nada fora de `pasta_cliente`.
+
+**Sem `pasta_cliente`** (cliente sem pasta cadastrada no dash): pergunte "Qual é a pasta da <cliente>
+no Drive? (cole o link)". Use o link nesta vez e diga: "Para não perguntar de novo, cole esse link em
+Configurar › Relatório mensal › Pasta do cliente no Google Drive, no dash." Sem link, suba na raiz do
+Drive.
+
+**Subir**: `create_file` com o `.pptx`, `contentMimeType`
+`application/vnd.openxmlformats-officedocument.presentationml.presentation`, o `titulo` do JSON e
+`parentId` = a pasta do mês (ele converte para Google Slides). Mande o arquivo por referência
+(`sha256:<hash>:<caminho>`; calcule o hash com `sha256sum` ou
+`python -c "import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" <arquivo>`).
+
+Se o Drive recusar (sem acesso à pasta, `pasta_cliente` apagada ou de outra conta): não tente de novo
+nem copie a pasta; suba na raiz do Drive e diga qual pasta falhou, para alguém conferir o link no dash.
 
 Sem conector do Drive: entregue o caminho do `.pptx` e diga para abrir no Google Slides
 (Arquivo > Importar slides) ou no PowerPoint.
 
-Não apague nem substitua relatórios que já existem no Drive.
+Não apague nem substitua relatórios que já existem no Drive (se já houver um com o mesmo título na
+pasta do mês, suba o novo assim mesmo, ao lado, e avise).
 
 ## 5. Responder
 
 Em português, curto:
-1. o link do Google Slides;
+1. o link do Google Slides e a pasta onde ficou (ex.: `Pacifiq › 2026 › Relatórios › 11 - Novembro`);
 2. primeiro os itens de `pendencias` que começam com "Atenção:" (dias faltando no dash, comparação
    distorcida): diga com clareza quais números do relatório podem estar errados e por quê;
 3. depois a lista do que preencher à mão (os slides com a etiqueta azul "PREENCHER MANUALMENTE"),

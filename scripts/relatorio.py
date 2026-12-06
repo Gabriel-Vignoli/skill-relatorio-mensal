@@ -1249,9 +1249,13 @@ def main():
     if not data["period"]["complete"]:
         ctx.pend.insert(0, f"Atenção: {ctx.mes} ainda não acabou (dados até {data['period']['to']})")
     title = f"OAK - Relatório mensal - {data['client']['name']} - {ctx.mes.capitalize()} {ctx.ano}"
-    (out_dir / f"{name}.pendencias.json").write_text(json.dumps({"titulo": title, "arquivo": str(out), "modelo": prof["modelo"],
-        "pendencias": ctx.pend}, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(json.dumps({"titulo": title, "arquivo": str(out), "modelo": prof["modelo"], "pendencias": ctx.pend}, ensure_ascii=False, indent=2))
+    # onde salvar no Drive: <pasta do cliente>/<ano>/Relatórios/<MM - Mês> (pasta do cliente vem do perfil)
+    mm = MESES.index(ctx.mes) + 1
+    drive = {"pasta_cliente": prof.get("pasta_drive") or None,
+             "caminho": [str(ctx.ano), "Relatórios", f"{mm:02d} - {ctx.mes.capitalize()}"]}
+    result = {"titulo": title, "arquivo": str(out), "modelo": prof["modelo"], "drive": drive, "pendencias": ctx.pend}
+    (out_dir / f"{name}.pendencias.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
