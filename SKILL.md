@@ -88,7 +88,7 @@ Drive.
 
 **Subir**: `create_file` com o `.pptx`, `contentMimeType`
 `application/vnd.openxmlformats-officedocument.presentationml.presentation`, o `titulo` do JSON e
-`parentId` = a pasta do mês (ele converte para Google Slides). Mande o arquivo por referência
+`parentId` = a pasta do mês (ele converte para Google Slides). O `titulo` já termina em ` -dash`, para mostrar que o relatório saiu dos dados do dash; use-o como vem, sem tirar o sufixo. Mande o arquivo por referência
 (`sha256:<hash>:<caminho>`; calcule o hash com `sha256sum` ou
 `python -c "import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" <arquivo>`).
 

@@ -1248,7 +1248,7 @@ def main():
         (out_dir / f"{name}.dados.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     if not data["period"]["complete"]:
         ctx.pend.insert(0, f"Atenção: {ctx.mes} ainda não acabou (dados até {data['period']['to']})")
-    title = f"OAK - Relatório mensal - {data['client']['name']} - {ctx.mes.capitalize()} {ctx.ano}"
+    title = f"OAK - Relatório mensal - {data['client']['name']} - {ctx.mes.capitalize()} {ctx.ano} -dash"
     # onde salvar no Drive: <pasta do cliente>/<ano>/Relatórios/<MM - Mês> (pasta do cliente vem do perfil)
     mm = MESES.index(ctx.mes) + 1
     drive = {"pasta_cliente": prof.get("pasta_drive") or None,
